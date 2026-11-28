@@ -1,5 +1,7 @@
 # @vllnt/convex-events
 
+![Event Ledger — @vllnt/convex-events](https://raw.githubusercontent.com/vllnt/convex-events/main/.github/assets/thumbnail.png)
+
 Convex component for an append-only activity feed and event log: record, list,
 paginate, count and purge events per subject, with optional retention.
 
