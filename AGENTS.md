@@ -94,6 +94,8 @@ The component never reads host or sibling tables. Host data enters only as opaqu
   last resort for metadata's truly arbitrary shape.
 - 100% test coverage is BLOCKING (`vitest.config.mts` thresholds).
 - Runtime deps: only official `@convex-dev/*` + `@vllnt/*`.
+- Dependency updates are manual, under the 7-day `minimumReleaseAge` in `pnpm-workspace.yaml`
+  (`@vllnt/*` exempt). No update bot.
 
 ## Docs sync
 
