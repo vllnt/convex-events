@@ -147,6 +147,8 @@ function checkConsumer() {
     writeFileSync(
       join(temporary, "package.json"),
       JSON.stringify({
+        // CI gets pnpm through Corepack, which would otherwise pick its own latest pnpm here.
+        packageManager: metadata.packageManager,
         pnpm: { ignoredBuiltDependencies: ["esbuild"] },
         private: true,
         type: "module",
