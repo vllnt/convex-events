@@ -652,9 +652,22 @@ describe("events — mutation input bounds", () => {
     },
   );
 
-  test("configure accepts a zero retention window", async () => {
-    const t = setup();
-    expect(await t.mutation(api.example.configure, { retentionMs: 0 })).toBeNull();
+  test("configure accepts a zero retention window and it turns retention on, not off", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      expect(await t.mutation(api.example.configure, { retentionMs: 0 })).toBeNull();
+      await t.mutation(api.example.record, { subjectRef: "s", type: "t" });
+      vi.advanceTimersByTime(1);
+      // window 0 → cutoff = now; the event is 1 ms older, so the sweep deletes it
+      expect(await t.mutation(api.example.pruneExpired, {})).toBe(1);
+      expect(await t.query(api.example.count, { subjectRef: "s" })).toEqual({
+        count: 0,
+        isExact: true,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
