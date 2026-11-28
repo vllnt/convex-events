@@ -1,7 +1,8 @@
 # API Reference — @vllnt/convex-events
 
-**Compatibility:** `convex@^1.45.0`; `react@>=18` optional (only for `./react`).
-This reference is bundled in the package and describes the installed version.
+**Compatibility:** `convex@^1.45.0`; `react@>=18` optional (only for `./react`);
+Node.js `>=20` (`>=22` with convex 1.49 and newer). This reference is bundled in
+the package and describes the installed version.
 
 ## Entry points
 

@@ -365,9 +365,9 @@ it in the host with `error instanceof ConvexError` and read `error.data.code`.
 | `INVALID_ARGUMENT`        | `subjectRef must be non-empty` (or `type`, `actorRef`)                                                                         | `record` got an empty `subjectRef`, `type` or `actorRef`; `purge` got an empty `subjectRef` | Pass non-empty strings; omit `actorRef` instead of passing `""`              |
 | `INVALID_IDEMPOTENCY_KEY` | `idempotencyKey must be between 1 and 256 characters`                                                                          | `record` got an empty key or one longer than 256 UTF-16 code units                          | Pass 1..256 characters; hash longer ids                                      |
 | `INVALID_LIMIT`           | `limit must be an integer between 1 and 1000` (or `paginationOpts.numItems`), `maxCount must be an integer between 0 and 1000` | `list` `limit` or `paginate` `numItems` outside 1..1000; `count` `maxCount` outside 0..1000 | Pass an integer in range; page with `paginate` to read more than 1000 events |
-| `INVALID_SINCE`           | `since must be finite`                                                                                                         | `list` or `paginate` got `NaN` or `Infinity` as `since`                                     | Pass a millisecond timestamp, or omit `since`                                |
+| `INVALID_SINCE`           | `since must be finite`                                                                                                         | `list` or `paginate` got `NaN`, `Infinity` or `-Infinity` as `since`                        | Pass a millisecond timestamp, or omit `since`                                |
 | `INVALID_BATCH`           | `batch must be an integer between 1 and 500`                                                                                   | `purge` or `pruneExpired` got a batch outside 1..500 or not an integer                      | Pass an integer in 1..500, or omit it (default 256)                          |
-| `INVALID_BEFORE`          | `before must be finite`                                                                                                        | `purge` got `NaN` or `Infinity` as `before`                                                 | Pass a millisecond timestamp, or omit `before` to delete everything          |
+| `INVALID_BEFORE`          | `before must be finite`                                                                                                        | `purge` got `NaN`, `Infinity` or `-Infinity` as `before`                                    | Pass a millisecond timestamp, or omit `before` to delete everything          |
 | `INVALID_RETENTION`       | `retentionMs must be a non-negative finite number`                                                                             | `configure` got a negative, `NaN` or infinite window                                        | Pass milliseconds `>= 0`, or call `configure(ctx)` to turn retention off     |
 
 The client's `record` guards throw an `EventValidationError` (`error.code`,
@@ -424,9 +424,9 @@ set, metadata that `JSON.stringify` cannot serialize (a `bigint`) throws its own
   `@vllnt/convex-events/react`). CI runs the unit tests on the locked convex
   version (1.51.0), and type-checks and runs the packed package against convex
   1.45.0 and React 18.
-- Node.js: `package.json` declares `>=18`, but convex itself requires Node.js
-  `>=20` (convex 1.45 to 1.48) and `>=22` (convex 1.49 and newer). ES modules
-  only.
+- Node.js: `package.json` declares `>=20`, the floor of the lowest supported
+  convex (1.45 to 1.48 need Node.js `>=20`). convex 1.49 and newer need Node.js
+  `>=22`. ES modules only.
 - `@vllnt/convex-events/test` ships as TypeScript source and needs
   `convex-test`, `vitest`, `vite` and `@edge-runtime/vm`, with the Vitest config
   shown under Testing. `convex-test` 0.0.72 and newer require convex `^1.46.0`;

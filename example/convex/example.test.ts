@@ -1,14 +1,18 @@
 import { convexTest } from "convex-test";
+import type { FunctionReturnType } from "convex/server";
+import { ConvexError } from "convex/values";
 import { describe, expect, test, vi } from "vitest";
-import { api } from "./_generated/api";
+import { api, components } from "./_generated/api";
 import schema from "./schema";
 import { register } from "../../src/test";
 import {
   Events,
   EventValidationError,
   EVENT_ERROR_CODES,
+  type EventErrorCode,
   type EventsComponent,
 } from "../../src/client/index.js";
+import crons from "../../src/component/crons";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -33,6 +37,50 @@ async function seed(
   for (let i = 0; i < n; i++) {
     await t.mutation(api.example.record, { subjectRef: subject, type });
   }
+}
+
+/** A default client on the example mount, for bulk seeding inside one `t.run` transaction. */
+const bulkEvents = new Events(components.events);
+
+/** Record `n` events for `subject` in a single transaction (fast for large feeds). */
+async function bulkSeed(
+  t: ReturnType<typeof setup>,
+  subject: string,
+  n: number,
+): Promise<void> {
+  await t.run(async (ctx) => {
+    for (let i = 0; i < n; i++) {
+      await bulkEvents.record(ctx, subject, "t");
+    }
+  });
+}
+
+/** Settle `promise` and return what it rejected with (or `undefined` if it resolved). */
+async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+}
+
+/** Assert `promise` rejects with a component `ConvexError` whose `data.code` is exactly `code`. */
+async function expectConvexCode(
+  promise: Promise<unknown>,
+  code: string,
+): Promise<void> {
+  const error = await rejectionOf(promise);
+  expect(error).toBeInstanceOf(ConvexError);
+  expect(error).toMatchObject({ data: { code } });
+}
+
+/** Assert `promise` rejects with a client-boundary `EventValidationError` of exactly `code`. */
+async function expectGuardCode(
+  promise: Promise<unknown>,
+  code: EventErrorCode,
+): Promise<void> {
+  const error = await rejectionOf(promise);
+  expect(error).toBeInstanceOf(EventValidationError);
+  expect(error).toMatchObject({ code });
 }
 
 describe("events — record / list", () => {
@@ -70,14 +118,40 @@ describe("events — record / list", () => {
 
   test.each(["", "x".repeat(257)])("rejects invalid idempotency key length", async (idempotencyKey) => {
     const t = setup();
-    await expect(
+    await expectConvexCode(
       t.mutation(api.example.record, {
         subjectRef: "s",
         type: "created",
         idempotencyKey,
       }),
-    ).rejects.toThrow(/INVALID_IDEMPOTENCY_KEY|between 1 and 256/);
+      "INVALID_IDEMPOTENCY_KEY",
+    );
   });
+
+  test.each([1, 256])(
+    "accepts an idempotency key of exactly %i chars, and after purge the key writes a new event",
+    async (length) => {
+      const t = setup();
+      const idempotencyKey = "k".repeat(length);
+      const first = await t.mutation(api.example.record, {
+        subjectRef: "s",
+        type: "created",
+        idempotencyKey,
+      });
+      expect(
+        await t.mutation(api.example.record, { subjectRef: "s", type: "created", idempotencyKey }),
+      ).toBe(first);
+      expect(await t.mutation(api.example.purge, { subjectRef: "s" })).toBe(1);
+      const second = await t.mutation(api.example.record, {
+        subjectRef: "s",
+        type: "created",
+        idempotencyKey,
+      });
+      expect(second).not.toBe(first);
+      const items = await t.query(api.example.list, { subjectRef: "s" });
+      expect(items.map((item) => item._id)).toEqual([second]);
+    },
+  );
 
   test("record then list round-trips, newest-first (happy path)", async () => {
     const t = setup();
@@ -218,6 +292,36 @@ describe("events — paginate (cursor)", () => {
     // five distinct ids paged past the per-call numItems of 2
     const ids = [...first.page, ...second.page, ...third.page].map((e) => e._id);
     expect(new Set(ids).size).toBe(5);
+  });
+
+  test("pages are newest-first by createdAt across page boundaries", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      const recorded: string[] = [];
+      for (let i = 0; i < 5; i++) {
+        recorded.push(await t.mutation(api.example.record, { subjectRef: "s", type: "t" }));
+        vi.advanceTimersByTime(10);
+      }
+      const pages = [];
+      let cursor: string | null = null;
+      let isDone = false;
+      while (!isDone) {
+        const result: FunctionReturnType<typeof api.example.paginate> = await t.query(api.example.paginate, {
+          subjectRef: "s",
+          paginationOpts: { cursor, numItems: 2 },
+        });
+        pages.push(...result.page);
+        cursor = result.continueCursor;
+        isDone = result.isDone;
+      }
+      expect(pages.map((e) => e._id)).toEqual([...recorded].reverse());
+      const stamps = pages.map((e) => e.createdAt);
+      expect(stamps).toEqual([...stamps].sort((a, b) => b - a));
+      expect(new Set(stamps).size).toBe(5);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("paginate honors the type + since filters (typed index path)", async () => {
@@ -381,40 +485,190 @@ describe("events — purge (batched)", () => {
       vi.useRealTimers();
     }
   });
+
+  test("purge of subject A leaves subject B untouched", async () => {
+    const t = setup();
+    await seed(t, "a", 3);
+    await seed(t, "b", 2);
+    expect(await t.mutation(api.example.purge, { subjectRef: "a" })).toBe(3);
+    expect(await t.query(api.example.count, { subjectRef: "a" })).toEqual({
+      count: 0,
+      isExact: true,
+    });
+    const bItems = await t.query(api.example.list, { subjectRef: "b" });
+    expect(bItems).toHaveLength(2);
+    expect(bItems.every((e) => e.subjectRef === "b")).toBe(true);
+  });
+
+  test("batched purge with `before` drains only older rows across batches and keeps newer ones", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      await seed(t, "s", 5);
+      vi.advanceTimersByTime(100);
+      const newerAt = Date.now();
+      await seed(t, "s", 2);
+      const firstBatch = await t.mutation(api.example.purge, {
+        subjectRef: "s",
+        before: newerAt,
+        batch: 2,
+      });
+      expect(firstBatch).toBe(2);
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      const remaining = await t.query(api.example.list, { subjectRef: "s" });
+      expect(remaining).toHaveLength(2);
+      expect(remaining.every((e) => e.createdAt === newerAt)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("events — documented maximums are accepted", () => {
+  test("list limit 1000, paginate numItems 1000 and count maxCount 1000 are accepted", async () => {
+    const t = setup();
+    await seed(t, "s", 2);
+    expect(await t.query(api.example.list, { subjectRef: "s", limit: 1000 })).toHaveLength(2);
+    const page = await t.query(api.example.paginate, {
+      subjectRef: "s",
+      paginationOpts: { cursor: null, numItems: 1000 },
+    });
+    expect(page.page).toHaveLength(2);
+    expect(page.isDone).toBe(true);
+    expect(await t.query(api.example.count, { subjectRef: "s", maxCount: 1000 })).toEqual({
+      count: 2,
+      isExact: true,
+    });
+  });
+
+  test("purge batch 500 is accepted", async () => {
+    const t = setup();
+    await seed(t, "s", 2);
+    expect(await t.mutation(api.example.purge, { subjectRef: "s", batch: 500 })).toBe(2);
+  });
+
+  test("pruneExpired batch 500 is accepted with retention set", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      await seed(t, "s", 2);
+      vi.advanceTimersByTime(1000);
+      await t.mutation(api.example.configure, { retentionMs: 500 });
+      expect(await t.mutation(api.example.pruneExpired, { batch: 500 })).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("events — documented defaults", () => {
+  test("list with no limit on a default client returns 50 of 51 events", async () => {
+    const t = setup();
+    await bulkSeed(t, "s", 51);
+    expect(await t.query(api.example.list, { subjectRef: "s" })).toHaveLength(50);
+  });
+
+  test("count with no maxCount on 1001 rows returns { count: 1000, isExact: false }", async () => {
+    const t = setup();
+    await bulkSeed(t, "s", 1001);
+    expect(await t.query(api.example.count, { subjectRef: "s" })).toEqual({
+      count: 1000,
+      isExact: false,
+    });
+    // the component's own fallback (no maxCount sent at all) uses the same bound
+    expect(await t.query(api.example.countRaw, { subjectRef: "s" })).toEqual({
+      count: 1000,
+      isExact: false,
+    });
+  });
+
+  test("purge with no batch deletes 256 of 257 rows first, then the follow-up drains the rest", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      await bulkSeed(t, "s", 257);
+      expect(await t.mutation(api.example.purge, { subjectRef: "s" })).toBe(256);
+      // the follow-up batch is only scheduled, not yet run
+      expect(await t.query(api.example.count, { subjectRef: "s" })).toEqual({
+        count: 1,
+        isExact: true,
+      });
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      expect(await t.query(api.example.count, { subjectRef: "s" })).toEqual({
+        count: 0,
+        isExact: true,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("events — mutation input bounds", () => {
   test.each([Number.NaN, 0, -1, 1.5, 501])("purge rejects invalid batch %s", async (batch) => {
     const t = setup();
-    await expect(
+    await expectConvexCode(
       t.mutation(api.example.purge, { subjectRef: "s", batch }),
-    ).rejects.toThrow(/INVALID_BATCH|integer between/);
+      "INVALID_BATCH",
+    );
   });
 
-  test("purge rejects a non-finite cutoff", async () => {
-    const t = setup();
-    await expect(
-      t.mutation(api.example.purge, { subjectRef: "s", before: Number.NaN }),
-    ).rejects.toThrow(/INVALID_BEFORE|finite/);
-  });
+  test.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+    "purge rejects a non-finite cutoff %s",
+    async (before) => {
+      const t = setup();
+      await expectConvexCode(
+        t.mutation(api.example.purge, { subjectRef: "s", before }),
+        "INVALID_BEFORE",
+      );
+    },
+  );
 
-  test("pruneExpired rejects an invalid batch after retention is configured", async () => {
+  test.each([0, 501, 1.5, Number.NaN])(
+    "pruneExpired rejects invalid batch %s after retention is configured",
+    async (batch) => {
+      const t = setup();
+      await t.mutation(api.example.configure, { retentionMs: 1 });
+      await expectConvexCode(
+        t.mutation(api.example.pruneExpired, { batch }),
+        "INVALID_BATCH",
+      );
+    },
+  );
+
+  test("pruneExpired with retention off returns 0 without checking the batch", async () => {
     const t = setup();
-    await t.mutation(api.example.configure, { retentionMs: 1 });
-    await expect(
-      t.mutation(api.example.pruneExpired, { batch: 0 }),
-    ).rejects.toThrow(/INVALID_BATCH|integer between/);
+    expect(await t.mutation(api.example.pruneExpired, { batch: 0 })).toBe(0);
   });
 
   test.each([-1, Number.NaN, Number.POSITIVE_INFINITY])(
     "configure rejects destructive retention %s",
     async (retentionMs) => {
       const t = setup();
-      await expect(
+      await expectConvexCode(
         t.mutation(api.example.configure, { retentionMs }),
-      ).rejects.toThrow(/INVALID_RETENTION|non-negative finite/);
+        "INVALID_RETENTION",
+      );
     },
   );
+
+  test("configure accepts a zero retention window and it turns retention on, not off", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      expect(await t.mutation(api.example.configure, { retentionMs: 0 })).toBeNull();
+      await t.mutation(api.example.record, { subjectRef: "s", type: "t" });
+      vi.advanceTimersByTime(1);
+      // window 0 → cutoff = now; the event is 1 ms older, so the sweep deletes it
+      expect(await t.mutation(api.example.pruneExpired, {})).toBe(1);
+      expect(await t.query(api.example.count, { subjectRef: "s" })).toEqual({
+        count: 0,
+        isExact: true,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("events — retention (configure + pruneExpired cron)", () => {
@@ -464,6 +718,64 @@ describe("events — retention (configure + pruneExpired cron)", () => {
     await t.mutation(api.example.configure, {});
     expect(await t.mutation(api.example.pruneExpired, {})).toBe(0);
   });
+
+  test("pruneExpired deletes expired events across several subjects", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      await seed(t, "a", 2);
+      await seed(t, "b", 1);
+      await seed(t, "c", 3);
+      vi.advanceTimersByTime(1000);
+      await t.mutation(api.example.record, { subjectRef: "a", type: "fresh" });
+      await t.mutation(api.example.configure, { retentionMs: 500 });
+      expect(await t.mutation(api.example.pruneExpired, {})).toBe(6);
+      const counts = await Promise.all(
+        ["a", "b", "c"].map((subjectRef) => t.query(api.example.count, { subjectRef })),
+      );
+      expect(counts).toEqual([
+        { count: 1, isExact: true },
+        { count: 0, isExact: true },
+        { count: 0, isExact: true },
+      ]);
+      const [survivor] = await t.query(api.example.list, { subjectRef: "a" });
+      expect(survivor!.type).toBe("fresh");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("an event stamped exactly at now - retentionMs survives the sweep (strict <)", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = setup();
+      await t.mutation(api.example.record, { subjectRef: "s", type: "edge" });
+      vi.advanceTimersByTime(500);
+      await t.mutation(api.example.configure, { retentionMs: 500 });
+      // cutoff = createdAt exactly → not strictly older → kept
+      expect(await t.mutation(api.example.pruneExpired, {})).toBe(0);
+      expect(await t.query(api.example.count, { subjectRef: "s" })).toEqual({
+        count: 1,
+        isExact: true,
+      });
+      // one millisecond later it is strictly older → pruned
+      vi.advanceTimersByTime(1);
+      expect(await t.mutation(api.example.pruneExpired, {})).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("events — retention cron registration", () => {
+  test("prune-expired-events runs pruneExpired daily at 00:00 UTC", () => {
+    expect(Object.keys(crons.crons)).toEqual(["prune-expired-events"]);
+    expect(crons.crons["prune-expired-events"]).toEqual({
+      name: "mutations:pruneExpired",
+      args: [{}],
+      schedule: { type: "daily", hourUTC: 0, minuteUTC: 0 },
+    });
+  });
 });
 
 describe("events — client guards (boundary rejection)", () => {
@@ -490,20 +802,30 @@ describe("events — client guards (boundary rejection)", () => {
 
   test("rejects a type outside allowedTypes", async () => {
     const t = setup();
-    await expect(
+    await expectGuardCode(
       t.mutation(api.example.recordGuarded, { subjectRef: "s", type: "deleted" }),
-    ).rejects.toThrow(/not in the allowed set/);
+      EVENT_ERROR_CODES.TYPE_NOT_ALLOWED,
+    );
+    expect(await t.query(api.example.count, { subjectRef: "s" })).toEqual({
+      count: 0,
+      isExact: true,
+    });
   });
 
   test("length-guarded client rejects a type past maxTypeLength (standalone guard)", async () => {
     const t = setup();
     // lengthGuardedEvents has NO allow-list, maxTypeLength 8 → the length guard fires
-    await expect(
+    await expectGuardCode(
       t.mutation(api.example.recordLengthGuarded, {
         subjectRef: "s",
         type: "way-too-long-type",
       }),
-    ).rejects.toThrow(/maxTypeLength/);
+      EVENT_ERROR_CODES.TYPE_TOO_LONG,
+    );
+    expect(await t.query(api.example.count, { subjectRef: "s" })).toEqual({
+      count: 0,
+      isExact: true,
+    });
   });
 
   test("length-guarded client accepts a type within maxTypeLength (happy)", async () => {
@@ -515,26 +837,117 @@ describe("events — client guards (boundary rejection)", () => {
     expect(typeof id).toBe("string");
   });
 
+  test("maxTypeLength 8 accepts an 8-char type and rejects a 9-char one", async () => {
+    const t = setup();
+    const id = await t.mutation(api.example.recordLengthGuarded, {
+      subjectRef: "s",
+      type: "x".repeat(8),
+    });
+    expect(typeof id).toBe("string");
+    await expectGuardCode(
+      t.mutation(api.example.recordLengthGuarded, { subjectRef: "s", type: "x".repeat(9) }),
+      EVENT_ERROR_CODES.TYPE_TOO_LONG,
+    );
+    expect(await t.query(api.example.count, { subjectRef: "s" })).toEqual({
+      count: 1,
+      isExact: true,
+    });
+  });
+
+  test("a type failing both allowedTypes and maxTypeLength reports TYPE_NOT_ALLOWED (guard order)", async () => {
+    const t = setup();
+    // guardedEvents: allowedTypes [created, updated], maxTypeLength 12
+    await expectGuardCode(
+      t.mutation(api.example.recordGuarded, {
+        subjectRef: "s",
+        type: "not-allowed-and-too-long",
+      }),
+      EVENT_ERROR_CODES.TYPE_NOT_ALLOWED,
+    );
+  });
+
   test("rejects metadata larger than maxMetadataBytes", async () => {
     const t = setup();
-    await expect(
+    await expectGuardCode(
       t.mutation(api.example.recordGuarded, {
         subjectRef: "s",
         type: "created",
         metadata: { note: "x".repeat(200) },
       }),
-    ).rejects.toThrow(/maxMetadataBytes/);
+      EVENT_ERROR_CODES.METADATA_TOO_LARGE,
+    );
+    expect(await t.query(api.example.count, { subjectRef: "s" })).toEqual({
+      count: 0,
+      isExact: true,
+    });
   });
 
   test("host metadata validator rejects an invalid payload", async () => {
     const t = setup();
-    await expect(
+    const error = await rejectionOf(
       t.mutation(api.example.recordGuarded, {
         subjectRef: "s",
         type: "created",
         metadata: { note: "   " },
       }),
-    ).rejects.toThrow(/note must not be blank/);
+    );
+    expect(error).toBeInstanceOf(EventValidationError);
+    expect(error).toMatchObject({
+      code: EVENT_ERROR_CODES.METADATA_INVALID,
+      message: "note must not be blank",
+    });
+    expect(await t.query(api.example.count, { subjectRef: "s" })).toEqual({
+      count: 0,
+      isExact: true,
+    });
+  });
+
+  test("metadata over the cap before the validator trims it, and under it after, is accepted", async () => {
+    const t = setup();
+    // `{"note":"…"}` wraps the note in 11 bytes; 53 bytes of payload = the 64-byte cap
+    const note = "x".repeat(53);
+    const padded = `${" ".repeat(20)}${note}${" ".repeat(20)}`;
+    expect(new TextEncoder().encode(JSON.stringify({ note: padded })).length).toBeGreaterThan(64);
+    await t.mutation(api.example.recordGuarded, {
+      subjectRef: "s",
+      type: "created",
+      metadata: { note: padded },
+    });
+    const [item] = await t.query(api.example.list, { subjectRef: "s" });
+    expect(item!.metadata).toEqual({ note });
+  });
+
+  test("maxMetadataBytes measures UTF-8 bytes, not string length (multi-byte é)", async () => {
+    const t = setup();
+    // "é" is 1 UTF-16 unit but 2 UTF-8 bytes. 11 wrapper bytes + 2 * n.
+    const fits = { note: "é".repeat(26) }; // 63 bytes, 37 chars
+    const tooBig = { note: "é".repeat(27) }; // 65 bytes, only 38 chars
+    expect(JSON.stringify(tooBig).length).toBeLessThan(64);
+    const id = await t.mutation(api.example.recordGuarded, {
+      subjectRef: "s",
+      type: "created",
+      metadata: fits,
+    });
+    expect(typeof id).toBe("string");
+    await expectGuardCode(
+      t.mutation(api.example.recordGuarded, { subjectRef: "s", type: "created", metadata: tooBig }),
+      EVENT_ERROR_CODES.METADATA_TOO_LARGE,
+    );
+    expect(await t.query(api.example.count, { subjectRef: "s" })).toEqual({
+      count: 1,
+      isExact: true,
+    });
+  });
+
+  test("a client with defaultLimit 0 throws INVALID_LIMIT on list() but works with an explicit limit", async () => {
+    const t = setup();
+    await seed(t, "s", 2);
+    const zeroDefault = new Events(components.events, { defaultLimit: 0 });
+    await expectConvexCode(
+      t.run((ctx) => zeroDefault.list(ctx, "s")),
+      "INVALID_LIMIT",
+    );
+    expect(await t.run((ctx) => zeroDefault.list(ctx, "s", { limit: 1 }))).toHaveLength(1);
   });
 });
 
@@ -556,36 +969,59 @@ describe("events — empty identifiers and non-finite since", () => {
     { subjectRef: "s", type: "t", actorRef: "" },
   ])("record rejects empty identifiers %j", async (args) => {
     const t = setup();
-    await expect(t.mutation(api.example.record, args)).rejects.toThrow(/INVALID_ARGUMENT|non-empty/);
+    await expectConvexCode(t.mutation(api.example.record, args), "INVALID_ARGUMENT");
   });
 
   test("purge rejects an empty subjectRef", async () => {
     const t = setup();
-    await expect(t.mutation(api.example.purge, { subjectRef: "" })).rejects.toThrow(
-      /INVALID_ARGUMENT|non-empty/,
+    await expectConvexCode(
+      t.mutation(api.example.purge, { subjectRef: "" }),
+      "INVALID_ARGUMENT",
     );
   });
 
-  test.each([Number.NaN, Number.POSITIVE_INFINITY])("list and paginate reject since %s", async (since) => {
+  test.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+    "list and paginate reject since %s",
+    async (since) => {
+      const t = setup();
+      await expectConvexCode(
+        t.query(api.example.list, { subjectRef: "s", limit: 1, since }),
+        "INVALID_SINCE",
+      );
+      await expectConvexCode(
+        t.query(api.example.paginate, {
+          subjectRef: "s",
+          since,
+          paginationOpts: { cursor: null, numItems: 1 },
+        }),
+        "INVALID_SINCE",
+      );
+    },
+  );
+
+  test("reads with an empty subjectRef return nothing instead of throwing", async () => {
     const t = setup();
-    await expect(
-      t.query(api.example.list, { subjectRef: "s", limit: 1, since }),
-    ).rejects.toThrow(/INVALID_SINCE|finite/);
-    await expect(
-      t.query(api.example.paginate, {
-        subjectRef: "s",
-        since,
-        paginationOpts: { cursor: null, numItems: 1 },
-      }),
-    ).rejects.toThrow(/INVALID_SINCE|finite/);
+    await seed(t, "s", 1);
+    expect(await t.query(api.example.list, { subjectRef: "" })).toEqual([]);
+    const page = await t.query(api.example.paginate, {
+      subjectRef: "",
+      paginationOpts: { cursor: null, numItems: 10 },
+    });
+    expect(page.page).toEqual([]);
+    expect(page.isDone).toBe(true);
+    expect(await t.query(api.example.count, { subjectRef: "" })).toEqual({
+      count: 0,
+      isExact: true,
+    });
   });
 });
 
 describe("events — read bounds", () => {
   test.each([Number.NaN, 0, -1, 1.5, 1001])("list rejects invalid limit %s", async (limit) => {
     const t = setup();
-    await expect(t.query(api.example.list, { subjectRef: "s", limit })).rejects.toThrow(
-      /INVALID_LIMIT|integer between/,
+    await expectConvexCode(
+      t.query(api.example.list, { subjectRef: "s", limit }),
+      "INVALID_LIMIT",
     );
   });
 
@@ -593,20 +1029,22 @@ describe("events — read bounds", () => {
     "pagination rejects invalid numItems %s",
     async (numItems) => {
       const t = setup();
-      await expect(
+      await expectConvexCode(
         t.query(api.example.paginate, {
           subjectRef: "s",
           paginationOpts: { cursor: null, numItems },
         }),
-      ).rejects.toThrow(/INVALID_LIMIT|integer between/);
+        "INVALID_LIMIT",
+      );
     },
   );
 
   test.each([Number.NaN, -1, 1.5, 1001])("count rejects invalid maxCount %s", async (maxCount) => {
     const t = setup();
-    await expect(
+    await expectConvexCode(
       t.query(api.example.count, { subjectRef: "s", maxCount }),
-    ).rejects.toThrow(/INVALID_LIMIT|integer between/);
+      "INVALID_LIMIT",
+    );
   });
 
   test("count permits an explicit zero bound", async () => {
@@ -784,12 +1222,13 @@ describe("events — metadata byte-size boundary", () => {
     const wrapper = '{"note":"';
     const closingQuotesBrace = '"}';
     const payloadLen = target - wrapper.length - closingQuotesBrace.length + 1;
-    await expect(
+    await expectGuardCode(
       t.mutation(api.example.recordGuarded, {
         subjectRef: "s",
         type: "created",
         metadata: { note: "x".repeat(payloadLen) },
       }),
-    ).rejects.toThrow(/maxMetadataBytes/);
+      EVENT_ERROR_CODES.METADATA_TOO_LARGE,
+    );
   });
 });
