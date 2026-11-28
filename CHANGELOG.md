@@ -30,8 +30,9 @@ All notable changes to this project are documented here. The format is based on
   20, and convex 1.49 and newer need Node.js 22. The `convex` peer range is unchanged
   (`^1.45.0`).
 - README rewritten in a fixed, agent-first order, with every error code and its fix, limits,
-  compatibility and testing; `docs/API.md` has one section per export and method; `llms.txt`
-  links to the shipped docs.
+  compatibility and testing, plus the `canary` install, the React and test dependency commands
+  and the `convex/schema.ts` the test example imports; `docs/API.md` has one section per export
+  and method; `llms.txt` links to the shipped docs.
 - `package.json` `description`, `keywords` and `homepage`
   (`https://oss.vllnt.com/packages/convex-events`) describe the package, and the `record` TSDoc
   lists the guards in the order they run.

@@ -28,6 +28,11 @@ before writing code against this package.
 pnpm add @vllnt/convex-events convex
 ```
 
+Unreleased builds from `main` are published under the `canary` dist-tag:
+`pnpm add @vllnt/convex-events@canary convex`. The React hooks need
+`pnpm add react` (and `pnpm add -D @types/react` for TypeScript). Testing lists
+the test dependencies.
+
 ## Quick start
 
 ```ts
@@ -446,6 +451,10 @@ Mount the component in your own `convex-test` suite with `register`. Use the
 Vitest settings `convex-test` recommends (edge runtime, `convex-test` inlined).
 `register` uses Vite's `import.meta.glob`, so it only works under Vitest/Vite:
 
+```bash
+pnpm add -D convex-test vitest vite @edge-runtime/vm
+```
+
 ```ts
 // vitest.config.mts
 import { defineConfig } from "vitest/config";
@@ -456,6 +465,16 @@ export default defineConfig({
     server: { deps: { inline: ["convex-test"] } },
   },
 });
+```
+
+The test imports your app's schema. Use your own `convex/schema.ts` if you have
+one; otherwise add an empty one:
+
+```ts
+// convex/schema.ts
+import { defineSchema } from "convex/server";
+
+export default defineSchema({});
 ```
 
 ```ts
