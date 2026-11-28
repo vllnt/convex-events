@@ -23,9 +23,10 @@ then a daily cron prunes events older than the window. Invalid input throws
 `ConvexError` with `data.code` `INVALID_ARGUMENT`, `INVALID_IDEMPOTENCY_KEY`,
 `INVALID_LIMIT`, `INVALID_SINCE`, `INVALID_BATCH`, `INVALID_BEFORE` or
 `INVALID_RETENTION`. Optional client guards (`allowedTypes`, `maxTypeLength`,
-`maxMetadataBytes`, `metadataValidator`) throw `EventValidationError` with
-`code` `EVENTS_TYPE_NOT_ALLOWED`, `EVENTS_TYPE_TOO_LONG`,
-`EVENTS_METADATA_INVALID` or `EVENTS_METADATA_TOO_LARGE`. React hooks
+`maxMetadataBytes`, `metadataValidator`; a `maxTypeLength` above 512 has no
+effect) throw `EventValidationError` with `code` `EVENTS_TYPE_NOT_ALLOWED`,
+`EVENTS_TYPE_TOO_LONG`, `EVENTS_METADATA_INVALID` or
+`EVENTS_METADATA_TOO_LARGE`. React hooks
 `useActivityFeed` and `useEventCount` take the host's own public queries. The
 host owns auth and the meaning of subjects, actors, types and metadata.
 

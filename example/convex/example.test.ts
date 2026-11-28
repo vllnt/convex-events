@@ -1119,6 +1119,30 @@ describe("events — rows stored before the cap stay readable, countable and pur
     });
   });
 
+  test("record retried with an old 600-character subjectRef and its idempotencyKey throws INVALID_ARGUMENT", async () => {
+    const t = await setupWithOldRows();
+    await t.run(async (ctx) => {
+      await ctx.db.insert("events", {
+        subjectRef: longSubject,
+        type: "t",
+        idempotencyKey: "retry-key",
+        createdAt: 3,
+      });
+    });
+    await expectConvexCode(
+      t.mutation(componentApi.mutations.record, {
+        subjectRef: longSubject,
+        type: "t",
+        idempotencyKey: "retry-key",
+      }),
+      "INVALID_ARGUMENT",
+    );
+    expect(await t.query(componentApi.queries.count, { subjectRef: longSubject })).toEqual({
+      count: 3,
+      isExact: true,
+    });
+  });
+
   test("record still rejects a new event for that 600-character subjectRef", async () => {
     const t = await setupWithOldRows();
     await expectConvexCode(

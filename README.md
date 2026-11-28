@@ -375,12 +375,12 @@ The client's `record` guards throw an `EventValidationError` (`error.code`,
 function reaches the browser without its message in production, so rethrow it as
 a `ConvexError` if the client must see the code (see Common tasks).
 
-| Code                        | Message                                                                | Cause                                                     | Fix                                                         |
-| --------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------- |
-| `EVENTS_TYPE_NOT_ALLOWED`   | `event type "<type>" is not in the allowed set`                        | `type` is not in the client's `allowedTypes`              | Add the type to `allowedTypes`, or fix the caller           |
-| `EVENTS_TYPE_TOO_LONG`      | `event type exceeds maxTypeLength (<n>)`                               | `type.length` is above `maxTypeLength`                    | Shorten the type or raise `maxTypeLength`                   |
-| `EVENTS_METADATA_INVALID`   | the `metadataValidator` error message, or `metadata validation failed` | Your `metadataValidator` threw                            | Send metadata your validator accepts                        |
-| `EVENTS_METADATA_TOO_LARGE` | `metadata exceeds maxMetadataBytes (<n>)`                              | UTF-8 size of `JSON.stringify(metadata)` is above the cap | Store less, or store a reference to a host document instead |
+| Code                        | Message                                                                | Cause                                                     | Fix                                                                                                                         |
+| --------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `EVENTS_TYPE_NOT_ALLOWED`   | `event type "<type>" is not in the allowed set`                        | `type` is not in the client's `allowedTypes`              | Add the type to `allowedTypes`, or fix the caller                                                                           |
+| `EVENTS_TYPE_TOO_LONG`      | `event type exceeds maxTypeLength (<n>)`                               | `type.length` is above `maxTypeLength`                    | Shorten the type or raise `maxTypeLength`; the component caps `type` at 512 on `record`, so a value above 512 has no effect |
+| `EVENTS_METADATA_INVALID`   | the `metadataValidator` error message, or `metadata validation failed` | Your `metadataValidator` threw                            | Send metadata your validator accepts                                                                                        |
+| `EVENTS_METADATA_TOO_LARGE` | `metadata exceeds maxMetadataBytes (<n>)`                              | UTF-8 size of `JSON.stringify(metadata)` is above the cap | Store less, or store a reference to a host document instead                                                                 |
 
 Arguments of the wrong type (for example a number `subjectRef`) are rejected by
 Convex argument validation before the component runs. With `maxMetadataBytes`

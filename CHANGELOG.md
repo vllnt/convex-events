@@ -15,11 +15,14 @@ All notable changes to this project are documented here. The format is based on
 - **Breaking:** `purge` throws `INVALID_ARGUMENT` for an empty `subjectRef`. Pass the subject to
   purge.
 - **Breaking:** `record` throws `INVALID_ARGUMENT` when `subjectRef`, `type` or `actorRef` is longer
-  than 512 characters (UTF-16 code units). Keep them at or under 512 characters, for example by
-  hashing longer ids. Events are append-only and never updated, so there is no update path: rows
-  stored earlier keep their longer values and stay readable, countable and purgeable, because
-  `list`, `paginate`, `count` and `purge` do not check the length. Only new `record` calls are
-  checked.
+  than 512 characters (UTF-16 code units), so oversized refs never reach storage or indexes. Keep
+  them at or under 512 characters, for example by hashing longer ids. Hashing a long id gives a new
+  `subjectRef`, so read or purge older events with the original value. Events are append-only and
+  never updated, so there is no update path: rows stored earlier keep their longer values and stay
+  readable, countable and purgeable, because `list`, `paginate`, `count` and `purge` do not check
+  the length. Only new `record` calls are checked. The cap runs before the duplicate check, so a
+  retried `record` with an old long ref and the same `idempotencyKey` now throws `INVALID_ARGUMENT`
+  instead of returning the existing id.
 - **Breaking:** `list` and `paginate` throw `ConvexError({ code: "INVALID_SINCE" })` when `since`
   is `NaN`, `Infinity` or `-Infinity`. Pass a millisecond timestamp, or omit `since` to read from
   the start.

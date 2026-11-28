@@ -181,7 +181,7 @@ interface EventsOptions<TMeta = unknown> {
   defaultLimit?: number; // list limit when omitted; default 50
   defaultMaxCount?: number; // count bound when omitted; default 1000
   allowedTypes?: readonly string[]; // record rejects other types; default: any type
-  maxTypeLength?: number; // record rejects longer types; default: no limit
+  maxTypeLength?: number; // record rejects longer types; default: no client limit (the component caps type at 512)
   maxMetadataBytes?: number; // record rejects larger metadata; default: no limit
   metadataValidator?: MetadataValidator<TMeta>; // parse, transform or reject metadata
 }
@@ -191,8 +191,9 @@ interface EventsOptions<TMeta = unknown> {
 An out-of-range default fails with `INVALID_LIMIT` only the `list` calls that
 leave out `limit` and the `count` calls that leave out `maxCount`, because only
 those fall back to it. `maxTypeLength` compares `type.length` (UTF-16 code
-units). `maxMetadataBytes` compares the UTF-8 byte length of
-`JSON.stringify(metadata)`.
+units). The component already rejects a `type` over 512 on `record`
+(`INVALID_ARGUMENT`), so a `maxTypeLength` above 512 has no effect.
+`maxMetadataBytes` compares the UTF-8 byte length of `JSON.stringify(metadata)`.
 
 ### `EventDoc`
 
