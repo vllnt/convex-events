@@ -26,8 +26,9 @@ All notable changes to this project are documented here. The format is based on
 - `package.json` `description`, `keywords` and `homepage`
   (`https://oss.vllnt.com/packages/convex-events`) describe the package, and the `record` TSDoc
   lists the guards in the order they run.
-- CI, package and docs checks, more tests, dev-tooling upgrades and a 7-day dependency
-  release-age gate; no effect on the published code.
+- CI, package and docs checks, more tests, dev-tooling upgrades, a 7-day dependency
+  release-age gate, no update bot, and pnpm through Corepack in CI; no effect on the published
+  code.
 
 ### Added
 

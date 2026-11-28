@@ -5,8 +5,9 @@
  * exactly the right arguments to the underlying Convex hook and returns its
  * result unchanged (loaded and loading branches). No backend runs here.
  */
-import { renderHook } from "@testing-library/react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import { useQuery, usePaginatedQuery } from "convex/react";
 import {
   useActivityFeed,
@@ -28,8 +29,37 @@ const mockedUsePaginatedQuery = vi.mocked(usePaginatedQuery);
 const countRef = { _ref: "count" } as unknown as EventCountRef;
 const paginateRef = { _ref: "paginate" } as unknown as ActivityFeedRef;
 
+// Tells React this is a test environment, so `act` flushes renders without warnings.
+declare global {
+  var IS_REACT_ACT_ENVIRONMENT: boolean | undefined;
+}
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const roots: Root[] = [];
+
+/** Renders `hook` once inside a throwaway component and exposes its return value. */
+function renderHook<T>(hook: () => T): { result: { current: T } } {
+  const result = {} as { current: T };
+  function Probe(): null {
+    result.current = hook();
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  roots.push(root);
+  act(() => {
+    root.render(<Probe />);
+  });
+  return { result };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+});
+
+afterEach(() => {
+  act(() => {
+    for (const root of roots.splice(0)) root.unmount();
+  });
 });
 
 describe("useEventCount", () => {

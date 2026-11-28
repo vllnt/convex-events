@@ -45,6 +45,12 @@ at least one adversarial test (auth-denied, invalid input, boundary).
 - Ensure all checks pass:
   `pnpm typecheck && pnpm lint && pnpm test:coverage && pnpm build && pnpm test:package`
 
+## Dependency Updates
+
+Dependency updates are a manual pass under the 7-day `minimumReleaseAge` in `pnpm-workspace.yaml`
+(`@vllnt/*` exempt); there is no version-update bot, and GitHub's own security alerts and
+security-update PRs stay on.
+
 ## Releases
 
 Maintainers only. Every publish runs in `.github/workflows/publish.yml` with npm trusted
