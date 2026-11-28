@@ -3,6 +3,8 @@
 Convex component for an append-only activity feed and event log: record, list,
 paginate, count and purge events per subject, with optional retention.
 
+![Event Ledger — @vllnt/convex-events](https://raw.githubusercontent.com/vllnt/convex-events/main/.github/assets/thumbnail.png)
+
 ## For coding agents
 
 Docs for the installed version are in `node_modules/@vllnt/convex-events/`:
