@@ -6,16 +6,28 @@ All notable changes to this project are documented here. The format is based on
 
 ## [0.2.0] - 2026-11-28
 
-### Changed (breaking for 0.1.x callers)
+### Changed
 
-- `record` throws `ConvexError({ code: "INVALID_ARGUMENT" })` for an empty `subjectRef` or
-  `type`. Pass non-empty strings.
-- `record` throws `INVALID_ARGUMENT` for `actorRef: ""`. Omit `actorRef` when there is no actor.
-- `purge` throws `INVALID_ARGUMENT` for an empty `subjectRef`. Pass the subject to purge.
-- `list` and `paginate` throw `ConvexError({ code: "INVALID_SINCE" })` when `since` is `NaN`,
-  `Infinity` or `-Infinity`. Pass a millisecond timestamp, or omit `since` to read from the start.
-- `engines.node` is raised from `>=18` to `>=20`: convex 1.45 to 1.48 need Node.js 20, and
-  convex 1.49 and newer need Node.js 22. The `convex` peer range is unchanged (`^1.45.0`).
+- **Breaking:** `record` throws `ConvexError({ code: "INVALID_ARGUMENT" })` for an empty
+  `subjectRef` or `type`. Pass non-empty strings.
+- **Breaking:** `record` throws `INVALID_ARGUMENT` for `actorRef: ""`. Omit `actorRef` when there
+  is no actor.
+- **Breaking:** `purge` throws `INVALID_ARGUMENT` for an empty `subjectRef`. Pass the subject to
+  purge.
+- **Breaking:** `list` and `paginate` throw `ConvexError({ code: "INVALID_SINCE" })` when `since`
+  is `NaN`, `Infinity` or `-Infinity`. Pass a millisecond timestamp, or omit `since` to read from
+  the start.
+- **Breaking:** `engines.node` is raised from `>=18` to `>=20`: convex 1.45 to 1.48 need Node.js
+  20, and convex 1.49 and newer need Node.js 22. The `convex` peer range is unchanged
+  (`^1.45.0`).
+- README rewritten in a fixed, agent-first order, with every error code and its fix, limits,
+  compatibility and testing; `docs/API.md` has one section per export and method; `llms.txt`
+  links to the shipped docs.
+- `package.json` `description`, `keywords` and `homepage`
+  (`https://oss.vllnt.com/packages/convex-events`) describe the package, and the `record` TSDoc
+  lists the guards in the order they run.
+- CI, package and docs checks, more tests, dev-tooling upgrades and a 7-day dependency
+  release-age gate; no effect on the published code.
 
 ### Added
 
@@ -30,20 +42,6 @@ All notable changes to this project are documented here. The format is based on
   consuming project.
 - `register` from `@vllnt/convex-events/test` is generic over the host schema, so it accepts a
   `convexTest` instance built from a host schema with its own tables, with no cast.
-
-### Documentation
-
-- README rewritten in a fixed, agent-first order, with every error code and its fix, limits,
-  compatibility and testing; `docs/API.md` has one section per export and method; `llms.txt`
-  links to the shipped docs.
-- `package.json` `description`, `keywords` and `homepage`
-  (`https://oss.vllnt.com/packages/convex-events`) describe the package, and the `record` TSDoc
-  lists the guards in the order they run.
-
-### Internal
-
-- CI, package and docs checks, more tests, dev-tooling upgrades and a 7-day dependency
-  release-age gate; no effect on the published code.
 
 ## [0.1.0] - 2026-09-01
 
