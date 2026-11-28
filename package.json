@@ -1,6 +1,6 @@
 {
   "name": "@vllnt/convex-events",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Convex component for an append-only activity feed and event log: record, list, paginate, count and purge events per subject, with optional retention.",
   "license": "MIT",
   "type": "module",
