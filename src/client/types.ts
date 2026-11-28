@@ -53,7 +53,10 @@ export interface EventsOptions<TMeta = unknown> {
   defaultMaxCount?: number;
   /** If set, `record` rejects any `type` not in this allow-list. Default: freeform. */
   allowedTypes?: readonly string[];
-  /** Max length of an event `type`. `record` rejects longer. Default: unbounded. */
+  /**
+   * Max length of an event `type`. `record` rejects longer. Default: no client limit. The
+   * component caps `type` at 512 on `record`, so a value above 512 has no effect.
+   */
   maxTypeLength?: number;
   /** Max serialized byte size of `metadata`. `record` rejects larger. Default: unbounded. */
   maxMetadataBytes?: number;

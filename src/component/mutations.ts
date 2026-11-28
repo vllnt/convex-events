@@ -7,6 +7,8 @@ import { jsonValue } from "./validators.js";
 const DEFAULT_PURGE_BATCH = 256;
 const MAX_PURGE_BATCH = 500;
 const MAX_IDEMPOTENCY_KEY_LENGTH = 256;
+/** Write-path cap on `subjectRef`, `type` and `actorRef`, in UTF-16 code units (`.length`). */
+const MAX_REF_LENGTH = 512;
 
 function validateBatch(batch: number): void {
   if (!Number.isFinite(batch) || !Number.isInteger(batch) || batch < 1 || batch > MAX_PURGE_BATCH) {
@@ -29,6 +31,21 @@ function assertNonEmpty(fields: Record<string, string | undefined>): void {
   }
 }
 
+/**
+ * Reject over-long identifiers on `record` only. Reads and `purge` stay uncapped so rows an
+ * older version stored with a longer value remain readable, countable and purgeable.
+ */
+function assertMaxRefLength(fields: Record<string, string | undefined>): void {
+  for (const [name, value] of Object.entries(fields)) {
+    if (value !== undefined && value.length > MAX_REF_LENGTH) {
+      throw new ConvexError({
+        code: "INVALID_ARGUMENT",
+        message: `${name} must be at most ${MAX_REF_LENGTH} characters`,
+      });
+    }
+  }
+}
+
 export const record = mutation({
   args: {
     subjectRef: v.string(),
@@ -39,7 +56,9 @@ export const record = mutation({
   },
   returns: v.id("events"),
   handler: async (ctx, args) => {
-    assertNonEmpty({ subjectRef: args.subjectRef, type: args.type, actorRef: args.actorRef });
+    const refs = { subjectRef: args.subjectRef, type: args.type, actorRef: args.actorRef };
+    assertNonEmpty(refs);
+    assertMaxRefLength(refs);
     if (
       args.idempotencyKey !== undefined &&
       (args.idempotencyKey.length === 0 ||

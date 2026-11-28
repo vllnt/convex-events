@@ -13,6 +13,8 @@ import {
   type EventsComponent,
 } from "../../src/client/index.js";
 import crons from "../../src/component/crons";
+import componentSchema from "../../src/component/schema";
+import { api as componentApi } from "../../src/component/_generated/api";
 
 const modules = import.meta.glob("./**/*.ts");
 
@@ -1013,6 +1015,140 @@ describe("events — empty identifiers and non-finite since", () => {
       count: 0,
       isExact: true,
     });
+  });
+});
+
+type RefField = "subjectRef" | "type" | "actorRef";
+
+/** `record` args with `field` set to `value` and the other identifiers short. */
+function refArgs(field: RefField, value: string) {
+  return { subjectRef: "s", type: "t", actorRef: "a", [field]: value };
+}
+
+describe("events — record caps subjectRef, type and actorRef at 512 UTF-16 code units", () => {
+  const fields: RefField[] = ["subjectRef", "type", "actorRef"];
+
+  test.each(fields)("record accepts a %s of exactly 512 characters", async (field) => {
+    const t = setup();
+    const args = refArgs(field, "x".repeat(512));
+    await t.mutation(api.example.record, args);
+    const events = await t.query(api.example.list, { subjectRef: args.subjectRef });
+    expect(events).toHaveLength(1);
+    expect(events[0]?.[field]).toBe(args[field]);
+  });
+
+  test.each(fields)("record rejects a %s of 513 characters with INVALID_ARGUMENT", async (field) => {
+    const t = setup();
+    const args = refArgs(field, "x".repeat(513));
+    await expectConvexCode(t.mutation(api.example.record, args), "INVALID_ARGUMENT");
+    expect(await t.query(api.example.list, { subjectRef: args.subjectRef })).toEqual([]);
+  });
+
+  test.each(fields)(
+    "record counts %s length as UTF-16 code units (256 emoji = 512 accepted, 257 = 514 rejected)",
+    async (field) => {
+      const t = setup();
+      // "😀" is one code point, two UTF-16 code units and four UTF-8 bytes.
+      expect("😀".length).toBe(2);
+      const atCap = refArgs(field, "😀".repeat(256));
+      await t.mutation(api.example.record, atCap);
+      expect(await t.query(api.example.list, { subjectRef: atCap.subjectRef })).toHaveLength(1);
+      // 257 code points would pass a code-point rule; 514 code units must not.
+      await expectConvexCode(
+        t.mutation(api.example.record, refArgs(field, "😀".repeat(257))),
+        "INVALID_ARGUMENT",
+      );
+    },
+  );
+});
+
+describe("events — rows stored before the cap stay readable, countable and purgeable", () => {
+  const longSubject = "s".repeat(600);
+  const longType = "t".repeat(600);
+  const longActor = "a".repeat(600);
+
+  /** The component alone, so rows can be inserted directly as an older version would have stored them. */
+  async function setupWithOldRows() {
+    const t = convexTest(componentSchema, import.meta.glob("../../src/component/**/*.ts"));
+    await t.run(async (ctx) => {
+      for (const createdAt of [1, 2]) {
+        await ctx.db.insert("events", {
+          subjectRef: longSubject,
+          type: longType,
+          actorRef: longActor,
+          createdAt,
+        });
+      }
+    });
+    return t;
+  }
+
+  test("list, listPaginated and count return 600-character rows, including by type", async () => {
+    const t = await setupWithOldRows();
+    const listed = await t.query(componentApi.queries.list, {
+      subjectRef: longSubject,
+      type: longType,
+      limit: 10,
+    });
+    expect(listed.map((e) => [e.subjectRef, e.type, e.actorRef, e.createdAt])).toEqual([
+      [longSubject, longType, longActor, 2],
+      [longSubject, longType, longActor, 1],
+    ]);
+    const page = await t.query(componentApi.queries.listPaginated, {
+      subjectRef: longSubject,
+      type: longType,
+      paginationOpts: { cursor: null, numItems: 10 },
+    });
+    expect(page.page).toHaveLength(2);
+    expect(page.isDone).toBe(true);
+    expect(await t.query(componentApi.queries.count, { subjectRef: longSubject })).toEqual({
+      count: 2,
+      isExact: true,
+    });
+    expect(
+      await t.query(componentApi.queries.count, { subjectRef: longSubject, type: longType }),
+    ).toEqual({ count: 2, isExact: true });
+  });
+
+  test("purge by a 600-character subjectRef deletes the rows", async () => {
+    const t = await setupWithOldRows();
+    expect(await t.mutation(componentApi.mutations.purge, { subjectRef: longSubject })).toBe(2);
+    expect(await t.query(componentApi.queries.count, { subjectRef: longSubject })).toEqual({
+      count: 0,
+      isExact: true,
+    });
+  });
+
+  test("record retried with an old 600-character subjectRef and its idempotencyKey throws INVALID_ARGUMENT", async () => {
+    const t = await setupWithOldRows();
+    await t.run(async (ctx) => {
+      await ctx.db.insert("events", {
+        subjectRef: longSubject,
+        type: "t",
+        idempotencyKey: "retry-key",
+        createdAt: 3,
+      });
+    });
+    await expectConvexCode(
+      t.mutation(componentApi.mutations.record, {
+        subjectRef: longSubject,
+        type: "t",
+        idempotencyKey: "retry-key",
+      }),
+      "INVALID_ARGUMENT",
+    );
+    expect(await t.query(componentApi.queries.count, { subjectRef: longSubject })).toEqual({
+      count: 3,
+      isExact: true,
+    });
+  });
+
+  test("record still rejects a new event for that 600-character subjectRef", async () => {
+    const t = await setupWithOldRows();
+    await expectConvexCode(
+      t.mutation(componentApi.mutations.record, { subjectRef: longSubject, type: "t" }),
+      "INVALID_ARGUMENT",
+    );
   });
 });
 
