@@ -14,7 +14,9 @@ events (default 50, max 1000) filtered by `type` and inclusive `since`;
 `paginate` returns a Convex cursor page; `count` reads at most `maxCount + 1`
 rows (default and max 1000) and returns `{ count, isExact }`. `record` accepts
 `actorRef`, typed `metadata` and an `idempotencyKey` (1..256 characters, per
-subject) that returns the first event's id on a retry. `purge` deletes a
+subject) that returns the first event's id on a retry; it rejects a
+`subjectRef`, `type` or `actorRef` that is empty or over 512 characters (UTF-16
+code units), while reads and `purge` accept any length. `purge` deletes a
 subject's events (optionally `createdAt < before`) in self-rescheduling batches
 (default 256, max 500). Retention is off until `configure(ctx, retentionMs)`;
 then a daily cron prunes events older than the window. Invalid input throws

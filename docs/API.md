@@ -55,8 +55,11 @@ nothing is written. `metadataValidator` and `maxMetadataBytes` run only when
 `metadata` is set; the value the validator returns is what is stored and
 measured.
 
-- `subjectRef`, `type` and a supplied `actorRef` must be non-empty
-  (`INVALID_ARGUMENT`).
+- `subjectRef`, `type` and a supplied `actorRef` must be non-empty and at most
+  512 characters (UTF-16 code units, JavaScript `.length`; an emoji counts as 2)
+  (`INVALID_ARGUMENT`). Only `record` checks the length: reads and `purge`
+  accept longer values, so rows stored by an older version stay readable and
+  purgeable.
 - `idempotencyKey` must be 1..256 UTF-16 code units (`INVALID_IDEMPOTENCY_KEY`).
   While an event with the same `subjectRef` and key exists, `record` returns
   that event's id and writes nothing, even if `type` or `metadata` differ. Purge
@@ -284,15 +287,15 @@ type EventErrorCode =
 
 The component throws `ConvexError` with `data: { code, message }`:
 
-| `data.code`               | Thrown by                   | Message                                                                                                                     |
-| ------------------------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `INVALID_ARGUMENT`        | `record`, `purge`           | `<field> must be non-empty` for `subjectRef`, `type` or `actorRef`                                                          |
-| `INVALID_IDEMPOTENCY_KEY` | `record`                    | `idempotencyKey must be between 1 and 256 characters`                                                                       |
-| `INVALID_LIMIT`           | `list`, `paginate`, `count` | `limit` / `paginationOpts.numItems must be an integer between 1 and 1000`; `maxCount must be an integer between 0 and 1000` |
-| `INVALID_SINCE`           | `list`, `paginate`          | `since must be finite`                                                                                                      |
-| `INVALID_BATCH`           | `purge`, `pruneExpired`     | `batch must be an integer between 1 and 500`                                                                                |
-| `INVALID_BEFORE`          | `purge`                     | `before must be finite`                                                                                                     |
-| `INVALID_RETENTION`       | `configure`                 | `retentionMs must be a non-negative finite number`                                                                          |
+| `data.code`               | Thrown by                   | Message                                                                                                                      |
+| ------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `INVALID_ARGUMENT`        | `record`, `purge`           | `<field> must be non-empty` for `subjectRef`, `type` or `actorRef`; `<field> must be at most 512 characters` (`record` only) |
+| `INVALID_IDEMPOTENCY_KEY` | `record`                    | `idempotencyKey must be between 1 and 256 characters`                                                                        |
+| `INVALID_LIMIT`           | `list`, `paginate`, `count` | `limit` / `paginationOpts.numItems must be an integer between 1 and 1000`; `maxCount must be an integer between 0 and 1000`  |
+| `INVALID_SINCE`           | `list`, `paginate`          | `since must be finite`                                                                                                       |
+| `INVALID_BATCH`           | `purge`, `pruneExpired`     | `batch must be an integer between 1 and 500`                                                                                 |
+| `INVALID_BEFORE`          | `purge`                     | `before must be finite`                                                                                                      |
+| `INVALID_RETENTION`       | `configure`                 | `retentionMs must be a non-negative finite number`                                                                           |
 
 ## React
 
