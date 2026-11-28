@@ -1,24 +1,14 @@
 name: Publish
 
-# Canary (published under @canary only): a push to main touching the package or its shipped
-# docs, or a manual run on main. Stable (@latest): only a pushed vX.Y.Z tag whose commit is
-# on main and matches package.json and a CHANGELOG.md entry. Both use npm trusted
-# publishing (OIDC) with provenance; this workflow holds no npm token.
+# Canary (published under @canary only): every push to main, or a manual run on main.
+# Stable (@latest): only a pushed vX.Y.Z tag whose commit is on main and matches
+# package.json and a CHANGELOG.md entry. Both use npm trusted publishing (OIDC) with
+# provenance; this workflow holds no npm token.
 
 on:
   push:
     branches: [main]
     tags: ["v*.*.*"]
-    # Not evaluated for tag pushes.
-    paths:
-      - "src/**"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - "README.md"
-      - "docs/API.md"
-      - "CHANGELOG.md"
-      - "llms.txt"
-      - ".github/workflows/publish.yml"
   workflow_dispatch:
 
 concurrency:
