@@ -424,9 +424,9 @@ set, metadata that `JSON.stringify` cannot serialize (a `bigint`) throws its own
   `@vllnt/convex-events/react`). CI runs the unit tests on the locked convex
   version (1.51.0), and type-checks and runs the packed package against convex
   1.45.0 and React 18.
-- Node.js: `package.json` declares `>=18`, but convex itself requires Node.js
-  `>=20` (convex 1.45 to 1.48) and `>=22` (convex 1.49 and newer). ES modules
-  only.
+- Node.js: `package.json` declares `>=20`, the floor of the lowest supported
+  convex (1.45 to 1.48 need Node.js `>=20`). convex 1.49 and newer need Node.js
+  `>=22`. ES modules only.
 - `@vllnt/convex-events/test` ships as TypeScript source and needs
   `convex-test`, `vitest`, `vite` and `@edge-runtime/vm`, with the Vitest config
   shown under Testing. `convex-test` 0.0.72 and newer require convex `^1.46.0`;
