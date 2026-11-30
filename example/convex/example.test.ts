@@ -1368,3 +1368,36 @@ describe("events — metadata byte-size boundary", () => {
     );
   });
 });
+
+describe("events — maxMetadataBytes counts bytes and bigint values", () => {
+  /** A client over a fake `ctx` that records what `record` would write. */
+  function fakeClient(maxMetadataBytes: number) {
+    const component = { mutations: { record: "record" } } as unknown as EventsComponent<unknown>;
+    const events = new Events<unknown>(component, { maxMetadataBytes });
+    const written: unknown[] = [];
+    const ctx = {
+      runMutation: (_ref: unknown, args: unknown) => {
+        written.push(args);
+        return Promise.resolve("id");
+      },
+    };
+    // `record` throws its guard errors synchronously; `async` turns them into rejections.
+    const record = async (metadata: unknown) =>
+      events.record(ctx as never, "subject", "upload", { metadata });
+    return { record, written };
+  }
+
+  test("rejects 10 KB of ArrayBuffer metadata when the cap is 100 bytes", async () => {
+    const { record, written } = fakeClient(100);
+    const error = await rejectionOf(record({ blob: new ArrayBuffer(10_000) }));
+    expect(error).toBeInstanceOf(EventValidationError);
+    expect(error).toMatchObject({ code: EVENT_ERROR_CODES.METADATA_TOO_LARGE });
+    expect(written).toHaveLength(0);
+  });
+
+  test("measures a bigint instead of throwing a TypeError", async () => {
+    const { record, written } = fakeClient(100);
+    expect(await record({ n: 5n })).toBe("id");
+    expect(written).toHaveLength(1);
+  });
+});

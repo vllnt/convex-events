@@ -17,7 +17,7 @@ export interface EventDoc<TMeta = unknown> {
   actorRef?: string;
   /** Host-owned payload. Opaque to the component; typed as `TMeta` for the host. Omitted when the event was recorded without metadata. */
   metadata?: TMeta;
-  /** Host-stamped creation time (ms since epoch); the ledger's sort key. */
+  /** Creation time (ms since epoch), stamped by the component with `Date.now()` when recorded; the ledger's sort key. */
   createdAt: number;
 }
 

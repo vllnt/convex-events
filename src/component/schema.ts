@@ -5,7 +5,8 @@ import { jsonValue } from "./validators.js";
 /**
  * Sandboxed tables — the activity ledger's own concern. `subjectRef` and
  * `actorRef` are opaque host-owned references (never assume their shape).
- * Events are append-only; ordering is by the host-stamped `createdAt`.
+ * Events are append-only; ordering is by `createdAt`, stamped by the component with
+ * `Date.now()` when recorded.
  */
 export default defineSchema({
   events: defineTable({

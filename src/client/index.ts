@@ -4,6 +4,7 @@ import type {
   FunctionReturnType,
   PaginationOptions,
 } from "convex/server";
+import { convexToJson, type Value } from "convex/values";
 import type {
   CountResult,
   EventDoc,
@@ -97,11 +98,12 @@ interface RunMutationCtx {
 }
 
 /**
- * Serialized byte size of a defined value (UTF-8), for the `maxMetadataBytes`
- * guard. Only ever called with non-`undefined` metadata.
+ * Serialized byte size of a defined value (UTF-8 of its Convex JSON form, so
+ * `ArrayBuffer` bytes count as base64 and a `bigint` as `{"$integer": ...}`),
+ * for the `maxMetadataBytes` guard. Only ever called with non-`undefined` metadata.
  */
 function byteSize(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value)).length;
+  return new TextEncoder().encode(JSON.stringify(convexToJson(value as Value))).length;
 }
 
 /**
