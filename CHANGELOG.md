@@ -4,13 +4,16 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.1] - 2026-11-30
+
+### Changed
+
+- Privacy check: same result on macOS as on Linux (unsupported pattern forms are refused instead of silently missing); scripts run on macOS bash 3.2; CI fails red on an invalid private-pattern secret line. No effect on the published code.
 
 ### Fixed
 
-- `maxMetadataBytes` now measures the metadata's Convex JSON form, so `ArrayBuffer` metadata counts its bytes instead of measuring as `{}`, and `bigint` metadata is measured instead of throwing a `TypeError`.
+- `maxMetadataBytes` now measures the metadata's Convex JSON form, so `ArrayBuffer` metadata counts its bytes instead of measuring as `{}`, and `bigint` metadata is measured instead of throwing a `TypeError`. Upgrade note: binary metadata that passed the cap before can now throw `EVENTS_METADATA_TOO_LARGE`.
 - Code comments on `EventDoc.createdAt` and the schema no longer say `createdAt` is host-stamped; the component stamps it with `Date.now()`.
-- Privacy check: same result on macOS as on Linux (unsupported pattern forms are refused instead of silently missing); scripts run on macOS bash 3.2; CI fails red on an invalid private-pattern secret line.
 
 ## [0.2.0] - 2026-11-28
 
