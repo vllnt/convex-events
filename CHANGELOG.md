@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `maxMetadataBytes` now measures the metadata's Convex JSON form, so `ArrayBuffer` metadata counts its bytes instead of measuring as `{}`, and `bigint` metadata is measured instead of throwing a `TypeError`.
+- Code comments on `EventDoc.createdAt` and the schema no longer say `createdAt` is host-stamped; the component stamps it with `Date.now()`.
+
 ## [0.2.0] - 2026-11-28
 
 ### Changed

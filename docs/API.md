@@ -193,7 +193,9 @@ leave out `limit` and the `count` calls that leave out `maxCount`, because only
 those fall back to it. `maxTypeLength` compares `type.length` (UTF-16 code
 units). The component already rejects a `type` over 512 on `record`
 (`INVALID_ARGUMENT`), so a `maxTypeLength` above 512 has no effect.
-`maxMetadataBytes` compares the UTF-8 byte length of `JSON.stringify(metadata)`.
+`maxMetadataBytes` compares the UTF-8 byte length of `JSON.stringify(convexToJson(metadata))`
+(from `convex/values`), so `ArrayBuffer` bytes count as base64 and a `bigint` as
+`{"$integer": ...}`.
 
 ### `EventDoc`
 

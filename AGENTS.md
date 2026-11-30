@@ -60,7 +60,7 @@ The component never reads host or sibling tables. Host data enters only as opaqu
 ## Key design decisions
 
 - **Append-only ledger.** `record` stamps `createdAt` (`Date.now()`) and inserts; events are never
-  mutated. Ordering is by the host-stamped `createdAt` field, not Convex's internal `_creationTime`.
+  mutated. Ordering is by the component-stamped `createdAt` field, not Convex's internal `_creationTime`.
 - **Bounded count via ternary + `isExact` flag.** `count` scans at most `maxCount + 1` rows and
   returns `{ count, isExact }`. The extra-row probe avoids loading a full feed; `isExact` is `false`
   when the feed exceeds the bound. Implemented as a ternary (not an `if`/`else`) so v8 coverage
