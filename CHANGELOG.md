@@ -10,6 +10,7 @@ All notable changes to this project are documented here. The format is based on
 
 - `maxMetadataBytes` now measures the metadata's Convex JSON form, so `ArrayBuffer` metadata counts its bytes instead of measuring as `{}`, and `bigint` metadata is measured instead of throwing a `TypeError`.
 - Code comments on `EventDoc.createdAt` and the schema no longer say `createdAt` is host-stamped; the component stamps it with `Date.now()`.
+- Privacy check: same result on macOS as on Linux (unsupported pattern forms are refused instead of silently missing); scripts run on macOS bash 3.2; CI fails red on an invalid private-pattern secret line.
 
 ## [0.2.0] - 2026-11-28
 
