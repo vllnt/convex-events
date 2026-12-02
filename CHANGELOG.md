@@ -13,7 +13,7 @@ All notable changes to this project are documented here. The format is based on
 ### Fixed
 
 - `maxMetadataBytes` now measures the metadata's Convex JSON form, so `ArrayBuffer` metadata counts its bytes instead of measuring as `{}`, and `bigint` metadata is measured instead of throwing a `TypeError`. Upgrade note: binary metadata that passed the cap before can now throw `EVENTS_METADATA_TOO_LARGE`.
-- `record` is now `async`, so a guard error (`EventValidationError`, or Convex's own `Error` for metadata that is not a Convex value) rejects the returned promise instead of throwing before the promise exists. Callers that `await` see no change; `.catch()` and `Promise.allSettled` now receive the error.
+- `record` is now `async`, so a guard error (`EventValidationError`, or Convex's own `Error` for metadata that is not a Convex value) rejects the returned promise instead of throwing before the promise exists. Callers that `await` see no change; `.catch()` and `Promise.allSettled` now receive the error. Upgrade note: a `record` call that is neither awaited nor returned no longer throws at the call site (a synchronous `try`/`catch` around it no longer catches, and a mutation no longer aborts on a guard error); await it.
 - Code comments on `EventDoc.createdAt` and the schema no longer say `createdAt` is host-stamped; the component stamps it with `Date.now()`.
 
 ## [0.2.0] - 2026-11-28
