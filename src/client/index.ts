@@ -182,10 +182,11 @@ export class Events<TMeta = unknown> {
   /**
    * Append an event of `type` for `subjectRef`. Returns the new event id.
    * Applies the configured boundary guards (`allowedTypes`, `maxTypeLength`,
-   * `metadataValidator`, `maxMetadataBytes`, in that order) before writing — throws an
-   * {@link EventValidationError} on rejection.
+   * `metadataValidator`, `maxMetadataBytes`, in that order) before writing. A rejection
+   * rejects the returned promise with an {@link EventValidationError}; it never throws
+   * synchronously, so `.catch()` and `Promise.allSettled` see it.
    */
-  record(
+  async record(
     ctx: RunMutationCtx,
     subjectRef: string,
     type: string,
