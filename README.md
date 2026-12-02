@@ -377,8 +377,8 @@ it in the host with `error instanceof ConvexError` and read `error.data.code`.
 | `INVALID_BEFORE`          | `before must be finite`                                                                                                        | `purge` got `NaN`, `Infinity` or `-Infinity` as `before`                                                                              | Pass a millisecond timestamp, or omit `before` to delete everything                                         |
 | `INVALID_RETENTION`       | `retentionMs must be a non-negative finite number`                                                                             | `configure` got a negative, `NaN` or infinite window                                                                                  | Pass milliseconds `>= 0`, or call `configure(ctx)` to turn retention off                                    |
 
-The client's `record` guards throw an `EventValidationError` (`error.code`,
-`error.message`) before anything is written. A plain error thrown from a Convex
+The client's `record` guards reject its promise with an `EventValidationError`
+(`error.code`, `error.message`) before anything is written; `await` throws it. A plain error thrown from a Convex
 function reaches the browser without its message in production, so rethrow it as
 a `ConvexError` if the client must see the code (see Common tasks).
 
@@ -392,7 +392,7 @@ a `ConvexError` if the client must see the code (see Common tasks).
 Arguments of the wrong type (for example a number `subjectRef`) are rejected by
 Convex argument validation before the component runs. With `maxMetadataBytes`
 set, metadata that is not a Convex value (for example a `Date` or a function)
-throws Convex's own `Error` before anything is written.
+rejects with Convex's own `Error` before anything is written.
 
 ## Limits and gotchas
 

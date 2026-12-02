@@ -50,8 +50,9 @@ Appends an event and returns its id. The component stamps `createdAt` with
 
 Before calling the component, the client runs its guards in this order:
 `allowedTypes`, `maxTypeLength`, `metadataValidator`, `maxMetadataBytes`. The
-first failure throws an [`EventValidationError`](#eventvalidationerror) and
-nothing is written. `metadataValidator` and `maxMetadataBytes` run only when
+first failure rejects the returned promise with an
+[`EventValidationError`](#eventvalidationerror) (it never throws synchronously,
+so `.catch()` and `Promise.allSettled` see it) and nothing is written. `metadataValidator` and `maxMetadataBytes` run only when
 `metadata` is set; the value the validator returns is what is stored and
 measured.
 
@@ -259,7 +260,7 @@ class EventValidationError extends Error {
 }
 ```
 
-Thrown by `record` in the client, before the component is called:
+Rejected by `record` in the client, before the component is called:
 
 | `code`                      | Thrown when                                     | Message                                                       |
 | --------------------------- | ----------------------------------------------- | ------------------------------------------------------------- |

@@ -1381,8 +1381,7 @@ describe("events — maxMetadataBytes counts bytes and bigint values", () => {
         return Promise.resolve("id");
       },
     };
-    // `record` throws its guard errors synchronously; `async` turns them into rejections.
-    const record = async (metadata: unknown) =>
+    const record = (metadata: unknown) =>
       events.record(ctx as never, "subject", "upload", { metadata });
     return { record, written };
   }
@@ -1399,5 +1398,42 @@ describe("events — maxMetadataBytes counts bytes and bigint values", () => {
     const { record, written } = fakeClient(100);
     expect(await record({ n: 5n })).toBe("id");
     expect(written).toHaveLength(1);
+  });
+});
+
+describe("events — record reports guard errors as rejections", () => {
+  const component = { mutations: { record: "record" } } as unknown as EventsComponent<unknown>;
+  const ctx = { runMutation: () => Promise.resolve("id") };
+
+  test("a guard error rejects the promise instead of throwing, so .catch() runs", async () => {
+    const events = new Events<unknown>(component, { allowedTypes: ["ok"] });
+    let pending: Promise<string> | undefined;
+    expect(() => {
+      pending = events.record(ctx as never, "subject", "not-allowed");
+    }).not.toThrow();
+    const error = await rejectionOf(pending!);
+    expect(error).toBeInstanceOf(EventValidationError);
+    expect(error).toMatchObject({ code: EVENT_ERROR_CODES.TYPE_NOT_ALLOWED });
+  });
+
+  test("Promise.allSettled keeps the other writes when one is rejected by a guard", async () => {
+    const events = new Events<unknown>(component, { allowedTypes: ["ok"] });
+    const results = await Promise.allSettled([
+      events.record(ctx as never, "subject", "ok"),
+      events.record(ctx as never, "subject", "not-allowed"),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
+  });
+
+  test("an awaiting caller still gets the id, and a guard error in try/catch", async () => {
+    const events = new Events<unknown>(component, { allowedTypes: ["ok"] });
+    expect(await events.record(ctx as never, "subject", "ok")).toBe("id");
+    let caught: unknown;
+    try {
+      await events.record(ctx as never, "subject", "not-allowed");
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ code: EVENT_ERROR_CODES.TYPE_NOT_ALLOWED });
   });
 });
