@@ -13,9 +13,13 @@ export type SubjectRef = string;
 
 /** Stable, code-tagged reasons a boundary guard in `record` can reject input. */
 export const EVENT_ERROR_CODES = {
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- published error-code key; a rename would break consumers
   TYPE_NOT_ALLOWED: "EVENTS_TYPE_NOT_ALLOWED",
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- published error-code key; a rename would break consumers
   TYPE_TOO_LONG: "EVENTS_TYPE_TOO_LONG",
+  // eslint-disable-next-line @typescript-eslint/naming-convention, perfectionist/sort-objects -- published error-code key; Object.keys order is runtime behavior consumers can see
   METADATA_TOO_LARGE: "EVENTS_METADATA_TOO_LARGE",
+  // eslint-disable-next-line @typescript-eslint/naming-convention, perfectionist/sort-objects -- published error-code key; Object.keys order is runtime behavior consumers can see
   METADATA_INVALID: "EVENTS_METADATA_INVALID",
 } as const;
 

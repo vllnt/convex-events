@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 // Kept for existing automation; llms.txt is curated, not generated from source.
-// Shipped files are linked relatively so the links match the installed version.
+// Shipped files use relative links so the links match the installed version.
 // scripts/check-documentation.mjs (run by `pnpm test:package`) checks the rest.
 const index = readFileSync("llms.txt", "utf8");
 assert.ok(index.startsWith("# @vllnt/convex-events\n"));

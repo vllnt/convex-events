@@ -1,21 +1,33 @@
-import { ConvexError, v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
+import { ConvexError, v } from "convex/values";
+
 import type { Doc } from "./_generated/dataModel.js";
 import { query } from "./_generated/server.js";
-import { eventDoc, eventPage, countResult } from "./validators.js";
+import { countResult, eventDocument, eventPage } from "./validators.js";
 
 /** Default scan bound for a capped `count` before it reports `isExact: false`. */
 const DEFAULT_MAX_COUNT = 1000;
 const MAX_READ_LIMIT = 1000;
 
-function toPublicEvent(event: Doc<"events">): Omit<Doc<"events">, "idempotencyKey"> {
+function toPublicEvent(
+  event: Doc<"events">,
+): Omit<Doc<"events">, "idempotencyKey"> {
   const { idempotencyKey: _idempotencyKey, ...publicEvent } = event;
   return publicEvent;
 }
 
-function validateReadLimit(value: number, name: string, allowZero = false): void {
+function validateReadLimit(
+  value: number,
+  name: string,
+  allowZero = false,
+): void {
   const minimum = allowZero ? 0 : 1;
-  if (!Number.isFinite(value) || !Number.isInteger(value) || value < minimum || value > MAX_READ_LIMIT) {
+  if (
+    !Number.isFinite(value) ||
+    !Number.isInteger(value) ||
+    value < minimum ||
+    value > MAX_READ_LIMIT
+  ) {
     throw new ConvexError({
       code: "INVALID_LIMIT",
       message: `${name} must be an integer between ${minimum} and ${MAX_READ_LIMIT}`,
@@ -25,18 +37,20 @@ function validateReadLimit(value: number, name: string, allowZero = false): void
 
 function validateSince(since: number | undefined): void {
   if (since !== undefined && !Number.isFinite(since)) {
-    throw new ConvexError({ code: "INVALID_SINCE", message: "since must be finite" });
+    throw new ConvexError({
+      code: "INVALID_SINCE",
+      message: "since must be finite",
+    });
   }
 }
 
 export const list = query({
   args: {
+    limit: v.number(),
+    since: v.optional(v.number()),
     subjectRef: v.string(),
     type: v.optional(v.string()),
-    since: v.optional(v.number()),
-    limit: v.number(),
   },
-  returns: v.array(eventDoc),
   handler: async (ctx, args) => {
     validateReadLimit(args.limit, "limit");
     validateSince(args.since);
@@ -63,6 +77,7 @@ export const list = query({
       .take(args.limit);
     return rows.map(toPublicEvent);
   },
+  returns: v.array(eventDocument),
 });
 
 /**
@@ -72,12 +87,11 @@ export const list = query({
  */
 export const listPaginated = query({
   args: {
+    paginationOpts: paginationOptsValidator,
+    since: v.optional(v.number()),
     subjectRef: v.string(),
     type: v.optional(v.string()),
-    since: v.optional(v.number()),
-    paginationOpts: paginationOptsValidator,
   },
-  returns: eventPage,
   handler: async (ctx, args) => {
     validateReadLimit(args.paginationOpts.numItems, "paginationOpts.numItems");
     validateSince(args.since);
@@ -104,6 +118,7 @@ export const listPaginated = query({
       .paginate(args.paginationOpts);
     return { ...result, page: result.page.map(toPublicEvent) };
   },
+  returns: eventPage,
 });
 
 /**
@@ -113,11 +128,10 @@ export const listPaginated = query({
  */
 export const count = query({
   args: {
+    maxCount: v.optional(v.number()),
     subjectRef: v.string(),
     type: v.optional(v.string()),
-    maxCount: v.optional(v.number()),
   },
-  returns: countResult,
   handler: async (ctx, args) => {
     const type = args.type;
     const maxCount = args.maxCount ?? DEFAULT_MAX_COUNT;
@@ -138,4 +152,5 @@ export const count = query({
       ? { count: maxCount, isExact: false }
       : { count: rows.length, isExact: true };
   },
+  returns: countResult,
 });
