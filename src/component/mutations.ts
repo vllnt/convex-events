@@ -1,6 +1,8 @@
 import { ConvexError, v } from "convex/values";
-import { mutation } from "./_generated/server.js";
+
 import { api } from "./_generated/api.js";
+import type { Id } from "./_generated/dataModel.js";
+import { mutation, type MutationCtx } from "./_generated/server.js";
 import { jsonValue } from "./validators.js";
 
 /** Default number of rows deleted per `purge` / prune batch before rescheduling. */
@@ -11,7 +13,12 @@ const MAX_IDEMPOTENCY_KEY_LENGTH = 256;
 const MAX_REF_LENGTH = 512;
 
 function validateBatch(batch: number): void {
-  if (!Number.isFinite(batch) || !Number.isInteger(batch) || batch < 1 || batch > MAX_PURGE_BATCH) {
+  if (
+    !Number.isFinite(batch) ||
+    !Number.isInteger(batch) ||
+    batch < 1 ||
+    batch > MAX_PURGE_BATCH
+  ) {
     throw new ConvexError({
       code: "INVALID_BATCH",
       message: `batch must be an integer between 1 and ${MAX_PURGE_BATCH}`,
@@ -19,9 +26,42 @@ function validateBatch(batch: number): void {
   }
 }
 
+/**
+ * One `[name, value]` identifier to check. Callers pass an ordered list because the
+ * error names the first bad field, so the order is part of the behavior.
+ */
+type Field = readonly [name: string, value: string | undefined];
+
+function validateIdempotencyKey(key: string | undefined): void {
+  if (
+    key !== undefined &&
+    (key.length === 0 || key.length > MAX_IDEMPOTENCY_KEY_LENGTH)
+  ) {
+    throw new ConvexError({
+      code: "INVALID_IDEMPOTENCY_KEY",
+      message: `idempotencyKey must be between 1 and ${MAX_IDEMPOTENCY_KEY_LENGTH} characters`,
+    });
+  }
+}
+
+/** The id of the subject's event already recorded under `idempotencyKey`, or `null`. */
+async function findByIdempotencyKey(
+  ctx: MutationCtx,
+  subjectRef: string,
+  idempotencyKey: string,
+): Promise<Id<"events"> | null> {
+  const existing = await ctx.db
+    .query("events")
+    .withIndex("by_subject_idempotency", (q) =>
+      q.eq("subjectRef", subjectRef).eq("idempotencyKey", idempotencyKey),
+    )
+    .unique();
+  return existing?._id ?? null;
+}
+
 /** Reject empty identifiers: an empty ref or type would store a meaningless ledger row. */
-function assertNonEmpty(fields: Record<string, string | undefined>): void {
-  for (const [name, value] of Object.entries(fields)) {
+function assertNonEmpty(fields: readonly Field[]): void {
+  for (const [name, value] of fields) {
     if (value === "") {
       throw new ConvexError({
         code: "INVALID_ARGUMENT",
@@ -35,8 +75,8 @@ function assertNonEmpty(fields: Record<string, string | undefined>): void {
  * Reject over-long identifiers on `record` only. Reads and `purge` stay uncapped so rows an
  * older version stored with a longer value remain readable, countable and purgeable.
  */
-function assertMaxRefLength(fields: Record<string, string | undefined>): void {
-  for (const [name, value] of Object.entries(fields)) {
+function assertMaxRefLength(fields: readonly Field[]): void {
+  for (const [name, value] of fields) {
     if (value !== undefined && value.length > MAX_REF_LENGTH) {
       throw new ConvexError({
         code: "INVALID_ARGUMENT",
@@ -48,66 +88,64 @@ function assertMaxRefLength(fields: Record<string, string | undefined>): void {
 
 export const record = mutation({
   args: {
-    subjectRef: v.string(),
-    type: v.string(),
     actorRef: v.optional(v.string()),
     idempotencyKey: v.optional(v.string()),
     metadata: v.optional(jsonValue),
+    subjectRef: v.string(),
+    type: v.string(),
   },
-  returns: v.id("events"),
   handler: async (ctx, args) => {
-    const refs = { subjectRef: args.subjectRef, type: args.type, actorRef: args.actorRef };
-    assertNonEmpty(refs);
-    assertMaxRefLength(refs);
-    if (
-      args.idempotencyKey !== undefined &&
-      (args.idempotencyKey.length === 0 ||
-        args.idempotencyKey.length > MAX_IDEMPOTENCY_KEY_LENGTH)
-    ) {
-      throw new ConvexError({
-        code: "INVALID_IDEMPOTENCY_KEY",
-        message: `idempotencyKey must be between 1 and ${MAX_IDEMPOTENCY_KEY_LENGTH} characters`,
-      });
-    }
+    const references: readonly Field[] = [
+      ["subjectRef", args.subjectRef],
+      ["type", args.type],
+      ["actorRef", args.actorRef],
+    ];
+    assertNonEmpty(references);
+    assertMaxRefLength(references);
+    validateIdempotencyKey(args.idempotencyKey);
     if (args.idempotencyKey !== undefined) {
-      const existing = await ctx.db
-        .query("events")
-        .withIndex("by_subject_idempotency", (q) =>
-          q.eq("subjectRef", args.subjectRef).eq("idempotencyKey", args.idempotencyKey),
-        )
-        .unique();
-      if (existing !== null) return existing._id;
+      const existing = await findByIdempotencyKey(
+        ctx,
+        args.subjectRef,
+        args.idempotencyKey,
+      );
+      if (existing !== null) return existing;
     }
     return await ctx.db.insert("events", {
+      ...(args.actorRef === undefined ? {} : { actorRef: args.actorRef }),
+      createdAt: Date.now(),
+      ...(args.idempotencyKey === undefined
+        ? {}
+        : { idempotencyKey: args.idempotencyKey }),
+      ...(args.metadata === undefined ? {} : { metadata: args.metadata }),
       subjectRef: args.subjectRef,
       type: args.type,
-      actorRef: args.actorRef,
-      idempotencyKey: args.idempotencyKey,
-      metadata: args.metadata,
-      createdAt: Date.now(),
     });
   },
+  returns: v.id("events"),
 });
 
 /**
  * Delete a batch of a subject's events, oldest-first, rescheduling itself until
  * fewer than `batch` rows remain. Idempotent and at-least-once safe: a redelivery
- * simply deletes the next (or zero) batch. Returns the count deleted this batch.
+ * deletes the next (or zero) batch. Returns the count deleted this batch.
  */
 export const purge = mutation({
   args: {
-    subjectRef: v.string(),
-    before: v.optional(v.number()),
     batch: v.optional(v.number()),
+    before: v.optional(v.number()),
+    subjectRef: v.string(),
   },
-  returns: v.number(),
   handler: async (ctx, args) => {
-    assertNonEmpty({ subjectRef: args.subjectRef });
+    assertNonEmpty([["subjectRef", args.subjectRef]]);
     const before = args.before;
     const batch = args.batch ?? DEFAULT_PURGE_BATCH;
     validateBatch(batch);
     if (before !== undefined && !Number.isFinite(before)) {
-      throw new ConvexError({ code: "INVALID_BEFORE", message: "before must be finite" });
+      throw new ConvexError({
+        code: "INVALID_BEFORE",
+        message: "before must be finite",
+      });
     }
     const rows = await ctx.db
       .query("events")
@@ -121,34 +159,43 @@ export const purge = mutation({
     }
     if (rows.length === batch) {
       await ctx.scheduler.runAfter(0, api.mutations.purge, {
-        subjectRef: args.subjectRef,
-        before,
         batch,
+        ...(before === undefined ? {} : { before }),
+        subjectRef: args.subjectRef,
       });
     }
     return rows.length;
   },
+  returns: v.number(),
 });
 
 /** Set (or clear) the singleton retention window the daily cron prunes against. */
 export const configure = mutation({
   args: { retentionMs: v.optional(v.number()) },
-  returns: v.null(),
   handler: async (ctx, args) => {
-    if (args.retentionMs !== undefined && !(args.retentionMs >= 0 && Number.isFinite(args.retentionMs))) {
+    if (
+      args.retentionMs !== undefined &&
+      !(args.retentionMs >= 0 && Number.isFinite(args.retentionMs))
+    ) {
       throw new ConvexError({
         code: "INVALID_RETENTION",
         message: "retentionMs must be a non-negative finite number",
       });
     }
     const existing = await ctx.db.query("config").first();
-    if (existing === null) {
-      await ctx.db.insert("config", { retentionMs: args.retentionMs });
-    } else {
-      await ctx.db.patch("config", existing._id, { retentionMs: args.retentionMs });
-    }
+    await (existing === null
+      ? ctx.db.insert(
+          "config",
+          args.retentionMs === undefined
+            ? {}
+            : { retentionMs: args.retentionMs },
+        )
+      : ctx.db.patch("config", existing._id, {
+          retentionMs: args.retentionMs,
+        }));
     return null;
   },
+  returns: v.null(),
 });
 
 /**
@@ -159,7 +206,6 @@ export const configure = mutation({
  */
 export const pruneExpired = mutation({
   args: { batch: v.optional(v.number()) },
-  returns: v.number(),
   handler: async (ctx, args) => {
     const cfg = await ctx.db.query("config").first();
     const retentionMs = cfg?.retentionMs;
@@ -181,4 +227,5 @@ export const pruneExpired = mutation({
     }
     return rows.length;
   },
+  returns: v.number(),
 });

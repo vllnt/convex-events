@@ -4,6 +4,7 @@
 // (scripts/check-documentation.mjs) and type-checks and runs the README examples.
 // Run after `pnpm build` (dist/ is part of the tarball): `pnpm test:package`.
 import { execFileSync } from "node:child_process";
+import console from "node:console";
 import {
   existsSync,
   mkdtempSync,
@@ -46,62 +47,74 @@ const TEST_FILE = /(^|\/)__tests__\/|\.(test|spec|test-d|bench)\.[cm]?[jt]sx?$/;
 const GITHUB_FILE =
   /^https:\/\/github\.com\/vllnt\/convex-events\/(?:blob|tree)\/[^/]+\/([^#?]+)/;
 
-function checkContents() {
+/** Every file `npm pack` would ship. */
+function packedFiles() {
   const output = execFileSync(
     "npm",
     ["pack", "--dry-run", "--json", "--ignore-scripts"],
     { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
   );
-  const packed = new Set(JSON.parse(output)[0].files.map((file) => file.path));
-  const problems = [];
+  /** @type {[{ files: { path: string }[] }]} */
+  const report = JSON.parse(output);
+  return new Set(report[0].files.map((file) => file.path));
+}
 
-  for (const path of REQUIRED) {
-    if (!packed.has(path)) {
-      problems.push(
-        `missing from tarball: ${path} (add it to package.json "files", or run pnpm build)`,
-      );
-    }
+/**
+ * A link in llms.txt that names a shipped file by GitHub URL, or a relative link
+ * that is not `./<path>` to a file in the tarball.
+ * @param {Set<string>} packed @param {string} target @returns {string[]}
+ */
+function linkProblems(packed, target) {
+  const github = GITHUB_FILE.exec(target)?.[1];
+  if (github !== undefined) {
+    return packed.has(github)
+      ? [`llms.txt links shipped file ${github} by GitHub URL; use ./${github}`]
+      : [];
   }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return [];
+  const path = target.replace(/[#?].*$/, "").replace(/^\.\//, "");
+  return target.startsWith("./") && packed.has(path)
+    ? []
+    : [
+        `llms.txt links ${target}, which must be ./<path> to a file in the tarball`,
+      ];
+}
 
-  for (const path of packed) {
-    if (TEST_FILE.test(path))
-      problems.push(`must not ship: ${path} (test file)`);
-    else if (!ALLOWED.test(path)) {
-      problems.push(`must not ship: ${path} (not a published file)`);
-    }
-  }
-
+/** @param {Set<string>} packed @returns {string[]} */
+function contentProblems(packed) {
   const llms = readFileSync("llms.txt", "utf8");
   // Inline links `[text](target)`, reference links `[id]: target` and autolinks `<target>`.
   const targets = [
     ...llms.matchAll(/\]\(\s*<?([^)\s>]+)>?[^)]*\)/g),
     ...llms.matchAll(/^\s*\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)/gm),
     ...llms.matchAll(/<((?:\.{0,2}\/|https?:)[^>\s]+)>/g),
-  ].map((match) => match[1]);
-  for (const target of targets) {
-    const github = GITHUB_FILE.exec(target);
-    if (github) {
-      if (packed.has(github[1])) {
-        problems.push(
-          `llms.txt links shipped file ${github[1]} by GitHub URL; use ./${github[1]}`,
-        );
-      }
-    } else if (!/^[a-z][a-z0-9+.-]*:/i.test(target)) {
-      const path = target.split(/[#?]/)[0].replace(/^\.\//, "");
-      if (!target.startsWith("./") || !packed.has(path)) {
-        problems.push(
-          `llms.txt links ${target}, which must be ./<path> to a file in the tarball`,
-        );
-      }
-    }
-  }
+  ].map((match) => match[1] ?? "");
+  return [
+    ...REQUIRED.filter((path) => !packed.has(path)).map(
+      (path) =>
+        `missing from tarball: ${path} (add it to package.json "files", or run pnpm build)`,
+    ),
+    ...[...packed].flatMap((path) => {
+      if (TEST_FILE.test(path)) return [`must not ship: ${path} (test file)`];
+      return ALLOWED.test(path)
+        ? []
+        : [`must not ship: ${path} (not a published file)`];
+    }),
+    ...targets.flatMap((target) => linkProblems(packed, target)),
+  ];
+}
 
+function checkContents() {
+  const packed = packedFiles();
+  const problems = contentProblems(packed);
   if (problems.length > 0) {
     console.error(`FAIL package contents (${problems.length}):`);
-    for (const problem of problems) console.error(`  ${problem}`);
-    process.exit(1);
+    problems.forEach((problem) => {
+      console.error(`  ${problem}`);
+    });
+    throw new Error(`package contents: ${problems.length} problem(s)`);
   }
-  console.log(
+  console.info(
     `OK    package contents: ${packed.size} files, ${REQUIRED.length} required present`,
   );
 }
@@ -133,70 +146,100 @@ const tscArguments = (files, extra = []) => [
 const BUNDLER = ["--module", "ESNext", "--moduleResolution", "Bundler"];
 const NODENEXT = ["--module", "NodeNext", "--moduleResolution", "NodeNext"];
 
-function checkConsumer() {
-  const root = process.cwd();
-  /** @type {{ name: string, version: string }} */
-  const metadata = JSON.parse(readFileSync("package.json", "utf8"));
+/**
+ * Writes the temporary consumer project (same pnpm and release-age gate as the
+ * repository) and installs the packed tarball with the lowest supported versions.
+ * @param {Project} project @param {{ name: string, packageManager?: string, version: string }} metadata
+ */
+function installConsumer({ root, run, temporary }, metadata) {
   const tarball = `${metadata.name.replace("@", "").replace("/", "-")}-${metadata.version}.tgz`;
-  const temporary = mkdtempSync(join(tmpdir(), "events-consumer-"));
-  /** @param {string} command @param {string[]} arguments_ @param {string} [cwd] */
-  const run = (command, arguments_, cwd = temporary) =>
-    execFileSync(command, arguments_, { cwd, stdio: "inherit" });
-  try {
-    run("pnpm", ["pack", "--pack-destination", temporary], root);
-    writeFileSync(
-      join(temporary, "package.json"),
-      JSON.stringify({
-        // CI gets pnpm through Corepack, which would otherwise pick its own latest pnpm here.
-        packageManager: metadata.packageManager,
-        pnpm: { ignoredBuiltDependencies: ["esbuild"] },
-        private: true,
-        type: "module",
-      }),
-    );
-    // pnpm 11 reads the build-script policy from the workspace file, pnpm 10 from package.json.
-    // No lockfile here, so pnpm picks transitive versions: copy the repo's workspace file so
-    // its release-age gate (minimumReleaseAge, minimumReleaseAgeExclude) applies and cannot drift.
-    const workspace = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
-    writeFileSync(
-      join(temporary, "pnpm-workspace.yaml"),
-      `${workspace.trimEnd()}\nallowBuilds:\n  esbuild: false\n`,
-    );
-    run("pnpm", ["add", join(temporary, tarball), ...CONSUMER_DEPENDENCIES]);
-    // Agents read the bundled docs from node_modules, so they must ship and resolve.
-    const installed = join(temporary, "node_modules", metadata.name);
-    const missing = [
-      "README.md",
-      "CHANGELOG.md",
-      "LICENSE",
-      "llms.txt",
-      ...readdirSync(join(root, "docs")).map((file) => `docs/${file}`),
-    ].filter((file) => !existsSync(join(installed, file)));
-    if (missing.length > 0)
-      throw new Error(`tarball is missing ${missing.join(", ")}`);
-    // Docs contract, then README examples compile and run against the packed package.
-    const examples = checkDocumentation(installed, temporary);
-    console.log("OK    documentation contract");
-    const hostFiles = writeHost(
-      temporary,
-      convexHost(installed, examples),
-      examples,
-    );
-    run(
-      "pnpm",
-      tscArguments(hostFiles, [
-        ...BUNDLER,
-        "--jsx",
-        "react-jsx",
-        "--types",
-        "vite/client,node",
-      ]),
-    );
-    // The README's own vitest.config.mts runs its test example.
-    run("pnpm", ["exec", "vitest", "run"]);
-    writeFileSync(
-      join(temporary, "consumer.ts"),
-      `
+  run("pnpm", ["pack", "--pack-destination", temporary], root);
+  writeFileSync(
+    join(temporary, "package.json"),
+    JSON.stringify({
+      // CI gets pnpm through Corepack, which would otherwise pick its own latest pnpm here.
+      packageManager: metadata.packageManager,
+      pnpm: { ignoredBuiltDependencies: ["esbuild"] },
+      private: true,
+      type: "module",
+    }),
+  );
+  // pnpm 11 reads the build-script policy from the workspace file, pnpm 10 from package.json.
+  // No lockfile here, so pnpm picks transitive versions: copy the repo's workspace file so
+  // its release-age gate (minimumReleaseAge, minimumReleaseAgeExclude) applies and cannot drift.
+  const workspace = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8");
+  writeFileSync(
+    join(temporary, "pnpm-workspace.yaml"),
+    `${workspace.trimEnd()}\nallowBuilds:\n  esbuild: false\n`,
+  );
+  run("pnpm", ["add", join(temporary, tarball), ...CONSUMER_DEPENDENCIES]);
+}
+
+/**
+ * Agents read the bundled docs from node_modules, so they must ship and resolve;
+ * then the docs contract, and the README examples compile and run against the
+ * packed package.
+ * @param {Project} project @param {string} installed
+ */
+function checkShippedDocumentation({ root, run, temporary }, installed) {
+  const missing = [
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "llms.txt",
+    ...readdirSync(join(root, "docs")).map((file) => `docs/${file}`),
+  ].filter((file) => !existsSync(join(installed, file)));
+  if (missing.length > 0)
+    throw new Error(`tarball is missing ${missing.join(", ")}`);
+  const examples = checkDocumentation(installed, temporary);
+  console.info("OK    documentation contract");
+  const hostFiles = writeHost(
+    temporary,
+    convexHost(installed, examples),
+    examples,
+  );
+  run(
+    "pnpm",
+    tscArguments(hostFiles, [
+      ...BUNDLER,
+      "--jsx",
+      "react-jsx",
+      "--types",
+      "vite/client,node",
+    ]),
+  );
+  // The README's own vitest.config.mts runs its test example.
+  run("pnpm", ["exec", "vitest", "run"]);
+}
+
+/** Every entry point type-checks (Bundler and NodeNext) and imports under Node. @param {string} temporary @param {Run} run */
+function checkEntryPoints(temporary, run) {
+  writeFileSync(join(temporary, "consumer.ts"), CONSUMER_SOURCE);
+  run("pnpm", tscArguments(["consumer.ts"], NODENEXT));
+  writeFileSync(join(temporary, "registration.ts"), REGISTRATION_SOURCE);
+  run(
+    "pnpm",
+    tscArguments(
+      ["registration.ts"],
+      [...BUNDLER, "--types", "vite/client,node"],
+    ),
+  );
+  // The shipped test helper is TypeScript source: it must also compile for NodeNext consumers.
+  run(
+    "pnpm",
+    tscArguments(["registration.ts"], [...NODENEXT, "--types", "node"]),
+  );
+  run("node", [
+    "--input-type=module",
+    "-e",
+    'import { Events } from "@vllnt/convex-events"; import config from "@vllnt/convex-events/convex.config.js"; import { useActivityFeed } from "@vllnt/convex-events/react"; if (!Events || !config || !useActivityFeed) throw Error("missing export");',
+  ]);
+}
+
+/** @typedef {(command: string, arguments_: string[], cwd?: string) => unknown} Run */
+/** @typedef {{ root: string, run: Run, temporary: string }} Project */
+
+const CONSUMER_SOURCE = `
 import { Events } from "@vllnt/convex-events";
 import type { ComponentApi } from "@vllnt/convex-events/_generated/component.js";
 import type { ComponentApi as BareComponentApi } from "@vllnt/convex-events/_generated/component";
@@ -208,38 +251,34 @@ const bare: BareComponentApi = component; void bare;
 const client = new Events(component);
 const app = defineApp(); app.use(config);
 void client; void app; void useEventCount;
-`,
-    );
-    run("pnpm", tscArguments(["consumer.ts"], NODENEXT));
-    writeFileSync(
-      join(temporary, "registration.ts"),
-      `
+`;
+
+const REGISTRATION_SOURCE = `
 import { register } from "@vllnt/convex-events/test";
 import { convexTest } from "convex-test";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 const host = defineSchema({ unrelated: defineTable({ label: v.string() }) });
 register(convexTest(host, {}), "custom");
-`,
+`;
+
+function checkConsumer() {
+  const root = process.cwd();
+  /** @type {{ name: string, packageManager?: string, version: string }} */
+  const metadata = JSON.parse(readFileSync("package.json", "utf8"));
+  const temporary = mkdtempSync(join(tmpdir(), "events-consumer-"));
+  /** @type {Run} */
+  const run = (command, arguments_, cwd = temporary) =>
+    execFileSync(command, arguments_, { cwd, stdio: "inherit" });
+  try {
+    const project = { root, run, temporary };
+    installConsumer(project, metadata);
+    checkShippedDocumentation(
+      project,
+      join(temporary, "node_modules", metadata.name),
     );
-    run(
-      "pnpm",
-      tscArguments(
-        ["registration.ts"],
-        [...BUNDLER, "--types", "vite/client,node"],
-      ),
-    );
-    // The shipped test helper is TypeScript source: it must also compile for NodeNext consumers.
-    run(
-      "pnpm",
-      tscArguments(["registration.ts"], [...NODENEXT, "--types", "node"]),
-    );
-    run("node", [
-      "--input-type=module",
-      "-e",
-      'import { Events } from "@vllnt/convex-events"; import config from "@vllnt/convex-events/convex.config.js"; import { useActivityFeed } from "@vllnt/convex-events/react"; if (!Events || !config || !useActivityFeed) throw Error("missing export");',
-    ]);
-    console.log("OK    packed package consumer checks");
+    checkEntryPoints(temporary, run);
+    console.info("OK    packed package consumer checks");
   } finally {
     rmSync(temporary, { force: true, recursive: true });
   }

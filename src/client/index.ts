@@ -5,13 +5,7 @@ import type {
   PaginationOptions,
 } from "convex/server";
 import { convexToJson, type Value } from "convex/values";
-import type {
-  CountResult,
-  EventDoc,
-  EventPage,
-  EventsOptions,
-  MetadataValidator,
-} from "./types.js";
+
 import {
   DEFAULT_LIMIT,
   DEFAULT_MAX_COUNT,
@@ -19,30 +13,22 @@ import {
   EventValidationError,
 } from "../shared.js";
 
+import type {
+  CountResult,
+  // eslint-disable-next-line unicorn/prevent-abbreviations -- published type name; the emitted .d.ts keeps importing it under this name
+  EventDoc,
+  EventPage,
+  EventsOptions,
+  MetadataValidator,
+} from "./types.js";
+
 /**
  * The events component's function references, as exposed on the host via
  * `components.events`. Generic over the host's metadata type `TMeta`.
  */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- interface vs type alias is part of the published .d.ts; changing it waits for the next major
 export interface EventsComponent<TMeta = unknown> {
   mutations: {
-    record: FunctionReference<
-      "mutation",
-      "internal",
-      {
-        subjectRef: string;
-        type: string;
-        actorRef?: string;
-        idempotencyKey?: string;
-        metadata?: TMeta;
-      },
-      string
-    >;
-    purge: FunctionReference<
-      "mutation",
-      "internal",
-      { subjectRef: string; before?: number; batch?: number },
-      number
-    >;
     configure: FunctionReference<
       "mutation",
       "internal",
@@ -55,42 +41,64 @@ export interface EventsComponent<TMeta = unknown> {
       { batch?: number },
       number
     >;
+    purge: FunctionReference<
+      "mutation",
+      "internal",
+      { batch?: number; before?: number; subjectRef: string },
+      number
+    >;
+    record: FunctionReference<
+      "mutation",
+      "internal",
+      {
+        actorRef?: string;
+        idempotencyKey?: string;
+        metadata?: TMeta;
+        subjectRef: string;
+        type: string;
+      },
+      string
+    >;
   };
   queries: {
+    count: FunctionReference<
+      "query",
+      "internal",
+      { maxCount?: number; subjectRef: string; type?: string },
+      CountResult
+    >;
     list: FunctionReference<
       "query",
       "internal",
-      { subjectRef: string; type?: string; since?: number; limit: number },
+      { limit: number; since?: number; subjectRef: string; type?: string },
       EventDoc<TMeta>[]
     >;
     listPaginated: FunctionReference<
       "query",
       "internal",
       {
+        paginationOpts: PaginationOptions;
+        since?: number;
         subjectRef: string;
         type?: string;
-        since?: number;
-        paginationOpts: PaginationOptions;
       },
       EventPage<TMeta>
-    >;
-    count: FunctionReference<
-      "query",
-      "internal",
-      { subjectRef: string; type?: string; maxCount?: number },
-      CountResult
     >;
   };
 }
 
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- interface vs type alias is part of the published .d.ts; changing it waits for the next major
 interface RunQueryCtx {
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- type parameter name is emitted into the published .d.ts
   runQuery<Q extends FunctionReference<"query", "internal">>(
     reference: Q,
     args: FunctionArgs<Q>,
   ): Promise<FunctionReturnType<Q>>;
 }
 
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- interface vs type alias is part of the published .d.ts; changing it waits for the next major
 interface RunMutationCtx {
+  // eslint-disable-next-line @typescript-eslint/naming-convention -- type parameter name is emitted into the published .d.ts
   runMutation<M extends FunctionReference<"mutation", "internal">>(
     reference: M,
     args: FunctionArgs<M>,
@@ -103,7 +111,26 @@ interface RunMutationCtx {
  * for the `maxMetadataBytes` guard. Only ever called with non-`undefined` metadata.
  */
 function byteSize(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(convexToJson(value as Value))).length;
+  return new TextEncoder().encode(JSON.stringify(convexToJson(value as Value)))
+    .length;
+}
+
+/**
+ * Run the host's metadata validator, turning any throw into an
+ * {@link EventValidationError} with the `METADATA_INVALID` code.
+ */
+function validateMetadata<TMeta>(
+  validator: MetadataValidator<TMeta>,
+  metadata: TMeta,
+): TMeta {
+  try {
+    return validator(metadata);
+  } catch (error) {
+    throw new EventValidationError(
+      EVENT_ERROR_CODES.METADATA_INVALID,
+      error instanceof Error ? error.message : "metadata validation failed",
+    );
+  }
 }
 
 /**
@@ -127,12 +154,18 @@ export class Events<TMeta = unknown> {
   ) {
     this.defaultLimit = options.defaultLimit ?? DEFAULT_LIMIT;
     this.defaultMaxCount = options.defaultMaxCount ?? DEFAULT_MAX_COUNT;
-    this.allowedTypes = options.allowedTypes
-      ? new Set(options.allowedTypes)
-      : undefined;
-    this.maxTypeLength = options.maxTypeLength;
-    this.maxMetadataBytes = options.maxMetadataBytes;
-    this.metadataValidator = options.metadataValidator;
+    if (options.allowedTypes) {
+      this.allowedTypes = new Set(options.allowedTypes);
+    }
+    if (options.maxTypeLength !== undefined) {
+      this.maxTypeLength = options.maxTypeLength;
+    }
+    if (options.maxMetadataBytes !== undefined) {
+      this.maxMetadataBytes = options.maxMetadataBytes;
+    }
+    if (options.metadataValidator) {
+      this.metadataValidator = options.metadataValidator;
+    }
   }
 
   /**
@@ -153,19 +186,10 @@ export class Events<TMeta = unknown> {
         `event type exceeds maxTypeLength (${this.maxTypeLength})`,
       );
     }
-    let next = metadata;
-    if (next !== undefined && this.metadataValidator) {
-      try {
-        next = this.metadataValidator(next);
-      } catch (err) {
-        throw new EventValidationError(
-          EVENT_ERROR_CODES.METADATA_INVALID,
-          err instanceof Error
-            ? err.message
-            : "metadata validation failed",
-        );
-      }
-    }
+    const next =
+      metadata !== undefined && this.metadataValidator
+        ? validateMetadata(this.metadataValidator, metadata)
+        : metadata;
     if (
       this.maxMetadataBytes !== undefined &&
       next !== undefined &&
@@ -186,19 +210,27 @@ export class Events<TMeta = unknown> {
    * rejects the returned promise with an {@link EventValidationError}; it never throws
    * synchronously, so `.catch()` and `Promise.allSettled` see it.
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   async record(
     ctx: RunMutationCtx,
     subjectRef: string,
     type: string,
-    opts: { actorRef?: string; idempotencyKey?: string; metadata?: TMeta } = {},
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- parameter name is emitted into the published .d.ts
+    opts: {
+      actorRef?: string;
+      idempotencyKey?: string;
+      metadata?: TMeta;
+    } = {},
   ): Promise<string> {
     const metadata = this.guard(type, opts.metadata);
     return ctx.runMutation(this.component.mutations.record, {
+      ...(opts.actorRef === undefined ? {} : { actorRef: opts.actorRef }),
+      ...(opts.idempotencyKey === undefined
+        ? {}
+        : { idempotencyKey: opts.idempotencyKey }),
+      ...(metadata === undefined ? {} : { metadata }),
       subjectRef,
       type,
-      actorRef: opts.actorRef,
-      idempotencyKey: opts.idempotencyKey,
-      metadata,
     });
   }
 
@@ -206,13 +238,14 @@ export class Events<TMeta = unknown> {
   list(
     ctx: RunQueryCtx,
     subjectRef: string,
-    opts: { type?: string; since?: number; limit?: number } = {},
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- parameter name is emitted into the published .d.ts
+    opts: { limit?: number; since?: number; type?: string } = {},
   ): Promise<EventDoc<TMeta>[]> {
     return ctx.runQuery(this.component.queries.list, {
-      subjectRef,
-      type: opts.type,
-      since: opts.since,
       limit: opts.limit ?? this.defaultLimit,
+      ...(opts.since === undefined ? {} : { since: opts.since }),
+      subjectRef,
+      ...(opts.type === undefined ? {} : { type: opts.type }),
     });
   }
 
@@ -221,17 +254,19 @@ export class Events<TMeta = unknown> {
    * `type` / `since` filters as {@link Events.list}. Returns Convex's
    * `{ page, isDone, continueCursor }` so a host can page past any `limit`.
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   paginate(
     ctx: RunQueryCtx,
     subjectRef: string,
     paginationOpts: PaginationOptions,
-    opts: { type?: string; since?: number } = {},
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- parameter name is emitted into the published .d.ts
+    opts: { since?: number; type?: string } = {},
   ): Promise<EventPage<TMeta>> {
     return ctx.runQuery(this.component.queries.listPaginated, {
-      subjectRef,
-      type: opts.type,
-      since: opts.since,
       paginationOpts,
+      ...(opts.since === undefined ? {} : { since: opts.since }),
+      subjectRef,
+      ...(opts.type === undefined ? {} : { type: opts.type }),
     });
   }
 
@@ -243,15 +278,17 @@ export class Events<TMeta = unknown> {
   count(
     ctx: RunQueryCtx,
     subjectRef: string,
-    opts: { type?: string; maxCount?: number } = {},
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- parameter name is emitted into the published .d.ts
+    opts: { maxCount?: number; type?: string } = {},
   ): Promise<CountResult> {
     return ctx.runQuery(this.component.queries.count, {
-      subjectRef,
-      type: opts.type,
       maxCount: opts.maxCount ?? this.defaultMaxCount,
+      subjectRef,
+      ...(opts.type === undefined ? {} : { type: opts.type }),
     });
   }
 
+  // eslint-disable-next-line write-good-comments/write-good-comments -- this TSDoc ships in the published .d.ts, which this change keeps identical
   /**
    * Delete events for `subjectRef` (all, or only those before `before`). Batched
    * and self-rescheduling for large feeds; returns the count deleted in the
@@ -260,12 +297,13 @@ export class Events<TMeta = unknown> {
   purge(
     ctx: RunMutationCtx,
     subjectRef: string,
-    opts: { before?: number; batch?: number } = {},
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- parameter name is emitted into the published .d.ts
+    opts: { batch?: number; before?: number } = {},
   ): Promise<number> {
     return ctx.runMutation(this.component.mutations.purge, {
+      ...(opts.batch === undefined ? {} : { batch: opts.batch }),
+      ...(opts.before === undefined ? {} : { before: opts.before }),
       subjectRef,
-      before: opts.before,
-      batch: opts.batch,
     });
   }
 
@@ -274,7 +312,10 @@ export class Events<TMeta = unknown> {
    * cron prunes against. Without this, the retention sweep is a no-op.
    */
   configure(ctx: RunMutationCtx, retentionMs?: number): Promise<null> {
-    return ctx.runMutation(this.component.mutations.configure, { retentionMs });
+    return ctx.runMutation(
+      this.component.mutations.configure,
+      retentionMs === undefined ? {} : { retentionMs },
+    );
   }
 
   /**
@@ -285,20 +326,21 @@ export class Events<TMeta = unknown> {
    */
   pruneExpired(
     ctx: RunMutationCtx,
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- parameter name is emitted into the published .d.ts
     opts: { batch?: number } = {},
   ): Promise<number> {
     return ctx.runMutation(this.component.mutations.pruneExpired, {
-      batch: opts.batch,
+      ...(opts.batch === undefined ? {} : { batch: opts.batch }),
     });
   }
 }
 
-export type {
-  CountResult,
-  EventDoc,
-  EventPage,
-  EventsOptions,
-  MetadataValidator,
-};
-export { EventValidationError, EVENT_ERROR_CODES } from "../shared.js";
 export type { EventErrorCode } from "../shared.js";
+export { EVENT_ERROR_CODES, EventValidationError } from "../shared.js";
+export {
+  type CountResult,
+  type EventDoc,
+  type EventPage,
+  type EventsOptions,
+  type MetadataValidator,
+} from "./types.js";

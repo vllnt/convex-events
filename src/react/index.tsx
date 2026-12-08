@@ -11,17 +11,17 @@
  */
 
 import {
-  useQuery,
-  usePaginatedQuery,
   type PaginatedQueryArgs,
   type PaginatedQueryItem,
+  usePaginatedQuery,
   type UsePaginatedQueryResult,
+  useQuery,
 } from "convex/react";
 import type { FunctionReference, PaginationOptions } from "convex/server";
+
 import type { CountResult } from "../client/types.js";
 
-export type { CountResult };
-
+// eslint-disable-next-line write-good-comments/write-good-comments -- this TSDoc ships in the published .d.ts, which this change keeps identical
 /**
  * The host's re-exported **paginated** feed query. A public query taking
  * `{ subjectRef, type?, paginationOpts }` and returning a Convex page —
@@ -31,11 +31,11 @@ export type ActivityFeedRef = FunctionReference<
   "query",
   "public",
   {
+    paginationOpts: PaginationOptions;
     subjectRef: string;
     type?: string;
-    paginationOpts: PaginationOptions;
   },
-  { page: unknown[]; isDone: boolean; continueCursor: string }
+  { continueCursor: string; isDone: boolean; page: unknown[] }
 >;
 
 /** The host's re-exported `count` query: `{ subjectRef, type? }` → {@link CountResult}. */
@@ -58,9 +58,11 @@ export type EventCountRef = FunctionReference<
  * @param opts - `{ initialNumItems }` page size for the first load.
  * @returns `{ results, status, loadMore }` from `usePaginatedQuery`.
  */
+// eslint-disable-next-line @typescript-eslint/naming-convention -- type parameter name is emitted into the published .d.ts
 export function useActivityFeed<Ref extends ActivityFeedRef>(
   paginateRef: Ref,
   args: PaginatedQueryArgs<Ref>,
+  // eslint-disable-next-line unicorn/prevent-abbreviations -- parameter name is emitted into the published .d.ts and named in its docs
   opts: { initialNumItems: number },
 ): UsePaginatedQueryResult<PaginatedQueryItem<Ref>> {
   return usePaginatedQuery(paginateRef, args, opts);
@@ -81,3 +83,5 @@ export function useEventCount(
 ): CountResult | undefined {
   return useQuery(countRef, args);
 }
+
+export { type CountResult } from "../client/types.js";
